@@ -64,7 +64,7 @@ function roomRows(rooms:RoomCells[],cell:number,highlight?:Set<string>){
   }
   return new Float32Array(vertices)
 }
-function roadRows(segments:Road[],color:V,scale:number,dark:boolean){
+function roadRows(segments:Road[],color:V,scale:number,outline:V){
   const verts:number[]=[]
   const paint=(width:number,lift:number,tint:V)=>{
     const half=width/Math.max(.1,scale)/2
@@ -83,7 +83,7 @@ function roadRows(segments:Road[],color:V,scale:number,dark:boolean){
       verts.push(x,y+lift,z,...tint,x+half*Math.cos(a),y+lift,z+half*Math.sin(a),...tint,x+half*Math.cos(b),y+lift,z+half*Math.sin(b),...tint)
     }
   }
-  paint(5.9,.10,dark?[.07,.07,.07]:[.99,.99,.99]);paint(3.0,.15,color)
+  paint(6.4,.10,outline);paint(3.6,.15,color)
   return new Float32Array(verts)
 }
 
@@ -164,13 +164,13 @@ function setup(canvas:HTMLCanvasElement){
   }}
 }
 
-export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments,routeColor}:{
-  segments:Road[];routeColor:string;meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
+export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments,routeColor,routeOutline}:{
+  segments:Road[];routeColor:string;routeOutline:string;meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
 }){
   const canvas=useRef<HTMLCanvasElement>(null), gpu=useRef<ReturnType<typeof setup>>(undefined)
   const land=useMemo(()=>terrainRows(meshes,lower,floor===3,rgb(road),dark),[meshes,floor,lower,road,dark])
   const targets=useMemo(()=>roomRows(rooms,cell),[rooms,cell])
-  const ribbons=useMemo(()=>roadRows(segments,rgb(routeColor),camera.scale,dark),[segments,routeColor,camera.scale,dark])
+  const ribbons=useMemo(()=>roadRows(segments,rgb(routeColor),camera.scale,rgb(routeOutline)),[segments,routeColor,camera.scale,routeOutline])
   const selected=useMemo(()=>roomRows(rooms,cell,marked),[rooms,cell,marked])
   useEffect(()=>{
     const c=canvas.current;if(!c)return

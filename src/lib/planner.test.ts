@@ -204,3 +204,24 @@ it('separates known room-door and corridor thresholds without blocking normal wa
   expect(guess.every(p=>p.kind==='lift'&&p.floor===2)).toBe(true)
   expect(data.links.some(l=>l[0].startsWith('sample-lift-')||l[1].startsWith('sample-lift-'))).toBe(false)
 })
+
+it('research lift reaches the verified lower four-room platform in both directions',()=>{
+  const byId=new Map(data.points.map(p=>[p.id,p]))
+  const from=byId.get('research-lift-upper')!.node
+  const to=byId.get('research-lift-lower')!.node
+  expect(data.nodes[from]).toEqual([2,-110.4,708.48,139.2])
+  expect(data.nodes[to]).toEqual([2,-110.4,679.5,139.2])
+  const map=topology(data,{...initial,allowReference:false})
+  expect(map.graph[from].some(l=>l.mode==='lift'&&l.to===to&&!l.reference)).toBe(true)
+  expect(map.graph[to].some(l=>l.mode==='lift'&&l.to===from&&!l.reference)).toBe(true)
+  for(const room of ['Lv2_ExperimentalArea_06','Lv2_ExperimentalArea_06#2','Lv2_ExperimentalArea_06#7','Lv2_ExperimentalArea_06#8']){
+    const dst=byId.get(room)!.node
+    const walk=shortest(data,map,to,0,new Set([dst]),{floorMin:2,floorMax:2,transit:false})
+    expect(walk?.legs.at(-1)?.to).toBe(dst)
+    expect(walk?.legs.every(l=>data.nodes[l.to][2]<695)).toBe(true)
+  }
+  const upper=byId.get('supply-lift-upper')!.node, lower=byId.get('supply-lift-lower')!.node
+  expect(map.graph[upper].some(l=>l.to===lower)).toBe(false)
+  expect(topology(data,initial).graph[upper].some(l=>l.mode==='lift'&&l.to===lower&&l.reference)).toBe(true)
+  expect(map.graph[byId.get('security-lift-candidate')!.node].every(e=>e.mode==='walk')).toBe(true)
+})

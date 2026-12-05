@@ -1,9 +1,14 @@
 {
   "anchors": [
-    ["sample-lift-left-upper", "样本收押区左侧电梯 · 上段（参考）", 2, -46.4, 470.1133, 86.4, "lift"],
-    ["sample-lift-right-upper", "样本收押区右侧电梯 · 上段（参考）", 2, 24, 470.1133, 88, "lift"],
-    ["sample-lift-rear-left", "样本收押区后侧左电梯（落点待核对）", 2, -33.6, 455.7467, 84.8, "lift"],
-    ["sample-lift-rear-right", "样本收押区后侧右电梯（落点待核对）", 2, 12.8, 455.7467, 84.8, "lift"],
+    ["research-lift-upper", "研究区四房电梯 · 上段", 2, 110.4, 472.32, 139.2, "lift"],
+    ["research-lift-lower", "研究区四房电梯 · 下段", 2, 110.4, 453.0, 139.2, "lift"],
+    ["supply-lift-upper", "供电中心电梯 · 上段（参考）", 2, -36.8, 473.78, 163.2, "lift"],
+    ["supply-lift-lower", "供电中心电梯 · 下段（参考）", 2, -24, 455.7467, 164.8, "lift"],
+    ["security-lift-candidate", "安保中心疑似电梯（待核对）", 2, 51.2, 455.84, 4.8, "lift"],
+    ["sample-lift-left-upper", "样本收押区左侧电梯 · 上段（参考）", 2, -46.4, 470.1133, 84.8, "lift"],
+    ["sample-lift-right-upper", "样本收押区右侧电梯 · 上段（参考）", 2, 24, 470.1133, 86.4, "lift"],
+    ["sample-lift-rear-left", "样本收押区后侧左电梯（落点待核对）", 2, -35.2, 455.7467, 76.8, "lift"],
+    ["sample-lift-rear-right", "样本收押区后侧右电梯（落点待核对）", 2, 14.4, 455.7467, 76.8, "lift"],
     [
       "hall",
       "专用梯厅传送落点（参考位置）",
@@ -116,6 +121,10 @@
     ]
   ],
   "links": [
+    ["research-lift-upper", "research-lift-lower", "lift", 7, 0, "乘研究区电梯下到四房区", false, false],
+    ["research-lift-lower", "research-lift-upper", "lift", 7, 0, "乘四房区电梯返回研究区", false, false],
+    ["supply-lift-upper", "supply-lift-lower", "lift", 7, 0, "从供电中心乘电梯下行（落点待核）", false, true],
+    ["supply-lift-lower", "supply-lift-upper", "lift", 7, 0, "乘供电中心电梯上行（落点待核）", false, true],
     [
       "Lv1_Elevator_Left",
       "Lv1_Core_Rooms_ElevatorArea",

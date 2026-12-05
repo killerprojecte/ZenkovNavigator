@@ -8,7 +8,7 @@ import { Separator } from '@/components/ui/separator'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { DEFAULT_VIEW, EXIT_ICON, KEY_ICON, PORTAL_ICON, onLevel, TacticalMap } from '@/components/map'
+import { DEFAULT_VIEW, EXIT_ICON, KEY_ICON, PORTAL_ICON, ROUTE_COLORS, onLevel, TacticalMap } from '@/components/map'
 import type { MapLevel } from '@/components/map'
 import { FLOOR_NAMES, FLOORS, powerBit } from '@/lib/types'
 import type { Config, Floor, MapData, Point, Route, Task } from '@/lib/types'
@@ -19,17 +19,18 @@ const DEFAULT:Config={spawn:'spawn:173201202',mode:'selected',selected:[],top:fa
 const SESSION='zenkov.run.v2', SETTINGS='zenkov.preferences.v2', OVERLAY='zenkov.overlay.v2'
 type Run={id:string;config:Config;floor:Floor;origin:number;power:number;visited:string[]}
 type Appearance='system'|'light'|'dark'
-type Preferences={angle:number;tilt:number;color?:string;roadColor?:string;names:boolean;theme:Appearance}
+type Preferences={angle:number;tilt:number;color?:string;roadColor?:string;names:boolean;theme:Appearance;cameraBasis?:'minimap'}
 type Snapshot={floor:Floor;level:MapLevel;runId?:string;route?:Route;origin?:number;color?:string;roadColor?:string;theme?:Appearance;angle?:number;tilt?:number}
 const EMPTY:Snapshot={floor:1,level:'main'}
-const PREF:Preferences={angle:DEFAULT_VIEW.angle,tilt:DEFAULT_VIEW.tilt,names:false,theme:'system'}
+const PREF:Preferences={angle:DEFAULT_VIEW.angle,tilt:DEFAULT_VIEW.tilt,names:false,theme:'system',cameraBasis:'minimap'}
 const nativeMobile=()=>isTauri()&&/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 function read<T>(key:string,fallback:T):T {try{return JSON.parse(localStorage.getItem(key)??'null')??fallback}catch{return fallback}}
 function write(key:string,value:unknown){try{localStorage.setItem(key,JSON.stringify(value))}catch{/* Storage may be disabled. */}}
 function storedPreferences():Preferences {
   const old=read(SETTINGS,PREF)
-  if(old.theme)return old
-  return {...old,theme:'system',color:old.color==='#171717'?undefined:old.color,roadColor:old.roadColor==='#575757'?undefined:old.roadColor}
+  if(old.cameraBasis==='minimap')return old
+  return {...old,angle:DEFAULT_VIEW.angle,cameraBasis:'minimap',theme:old.theme??'system',
+    color:old.color==='#171717'?undefined:old.color,roadColor:old.roadColor==='#575757'?undefined:old.roadColor}
 }
 function useAppearance(theme:Appearance){
   const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
@@ -228,7 +229,7 @@ function Navigator(){
             {run&&<Button aria-pressed={overview} size="sm" variant={overview?'secondary':'ghost'} onClick={()=>{setOverview(x=>!x);setView(v=>({...DEFAULT_VIEW,angle:v.angle,tilt:v.tilt}))}}>路线全览</Button>}
             <Button variant="ghost" size="icon-sm" aria-label="放大地图" onClick={()=>setView(v=>({...v,zoom:Math.min(4,v.zoom+.22)}))}><Plus/></Button>
             <Button variant="ghost" size="icon-sm" aria-label="缩小地图" onClick={()=>setView(v=>({...v,zoom:Math.max(.65,v.zoom-.22)}))}><Minus/></Button>
-            <Button variant="ghost" size="icon-sm" aria-label="复位地图" onClick={()=>setView(DEFAULT_VIEW)}><RotateCcw/></Button>
+            <Button variant="ghost" size="icon-sm" aria-label="复位地图" title="恢复游戏小地图朝向" onClick={()=>setView(DEFAULT_VIEW)}><RotateCcw/></Button>
           </div>
         </div>
         {floor===3&&<div className="flex flex-wrap items-center gap-2 border-t px-3 py-2"><Options label="庄园分段" value={viewedLevel} options={LEVELS} pick={v=>{setLevel(v);setLevelPicked(true);setView(x=>({...DEFAULT_VIEW,angle:x.angle,tilt:x.tilt}))}}/><span className="text-xs text-muted-foreground">上下段分开显示，不叠在一起。</span></div>}
@@ -244,13 +245,13 @@ function Navigator(){
               <label className="flex justify-between">俯视倾角 <output>{view.tilt}°</output></label><Slider thumbLabel="俯视倾角" value={[view.tilt]} min={5} max={50} step={1} onValueChange={([tilt])=>setView(v=>({...v,tilt}))}/>
               <Toggle label="显示地图标签" checked={pref.names} onChange={names=>setPref(p=>({...p,names}))}/>
               <label className="flex items-center justify-between">道路颜色 <input type="color" value={pref.roadColor??(dark?'#747474':'#454545')} onChange={e=>setPref(p=>({...p,roadColor:e.target.value}))}/></label>
-              <label className="flex items-center justify-between">路线颜色 <input type="color" value={pref.color??(dark?'#fafafa':'#171717')} onChange={e=>setPref(p=>({...p,color:e.target.value}))}/></label>
+              <label className="flex items-center justify-between">路线颜色 <input type="color" value={pref.color??ROUTE_COLORS[dark?'dark':'light']} onChange={e=>setPref(p=>({...p,color:e.target.value}))}/></label>
               <Button variant="outline" size="sm" onClick={()=>{setPref(PREF);setView(DEFAULT_VIEW)}}>恢复默认</Button>
             </CardContent>
           </Card>}
         </div>
         <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-muted-foreground"><span className="flex items-center gap-1"><img alt="" src={KEY_ICON} className="size-4"/>卡房 / 刷卡处</span><span className="flex items-center gap-1"><img alt="" src={EXIT_ICON} className="size-4"/>撤离点</span>{run&&<span className="flex items-center gap-1"><i className="w-4 border-t-2 border-current"/>路线</span>}</div>
+          <div className="flex flex-wrap items-center gap-3 text-muted-foreground"><span className="flex items-center gap-1"><img alt="" src={KEY_ICON} className="size-4"/>卡房 / 刷卡处</span><span className="flex items-center gap-1"><img alt="" src={EXIT_ICON} className="size-4"/>撤离点</span>{run&&<span className="flex items-center gap-1"><i className="w-4 border-t-2" style={{color:pref.color??ROUTE_COLORS[dark?'dark':'light'],borderColor:'currentColor'}}/>实走路线</span>}</div>
           {run?<Button variant="outline" size="sm" onClick={()=>setArrival(a=>!a)}>{arrival?'取消定位':'更新所在位置'}</Button>:<Badge variant="outline">{floor===3?'顶层按探索规则自动选区':`已选 ${selection.length} 个区域`}</Badge>}
         </div>
         {arrival&&<div className="flex flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">

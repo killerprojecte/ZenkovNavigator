@@ -7,13 +7,19 @@ import type { MapData, Floor, Point, Route, Node } from '@/lib/types'
 
 export type MapView={angle:number,tilt:number,zoom:number,panX:number,panY:number}
 export type MapLevel='main'|'lower'
-export const DEFAULT_VIEW:MapView={angle:-12,tilt:29,zoom:1,panX:0,panY:0}
+export const DEFAULT_VIEW:MapView={angle:0,tilt:29,zoom:1,panX:0,panY:0}
 export const LOWER_HEIGHT=1685
 export const onLevel=(n:Node,f:Floor,level:MapLevel)=>n[0]===f&&(f!==3||(level==='lower')===(n[2]<LOWER_HEIGHT))
 const marker=(file:string)=>import.meta.env.BASE_URL+'markers/'+file
 export const KEY_ICON=marker('PointIconZenkovKey.png')
 export const EXIT_ICON=marker('PointIconEvacuate.png')
 export const PORTAL_ICON=marker('Zenkov_MapIcon27.png')
+export const ROUTE_COLORS={light:'#0758c9',dark:'#5eead4'}
+const routeOutline=(color:string)=>{
+  const rgb=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255)
+    .map(s=>s<=.04045?s/12.92:((s+.055)/1.055)**2.4)
+  return .2126*rgb[0]+.7152*rgb[1]+.0722*rgb[2]>.179?'#111111':'#ffffff'
+}
 const shownExit=(q:Point)=>q.kind==='exit'&&(q.exit==='top'||q.exit==='final'||q.id==='173200090:201')
 const exitIcon=(q:Point)=>q.exit==='final'?marker('PointIconBoss03.png'):EXIT_ICON
 type Props={data:MapData,floor:Floor,level:MapLevel,ceiling?:number,view:MapView,route?:Route,color?:string,roadColor?:string,names?:boolean,spawn?:string,selected?:string[],selecting?:boolean,locating?:boolean,origin?:number,focus?:number,dark?:boolean,fitRoute?:boolean,compact?:boolean,onView:(view:MapView)=>void,onPoint?:(point:Point)=>void}
@@ -27,7 +33,7 @@ export function TacticalMap(p:Props){
   const drag=useRef<{x:number,y:number,view:MapView,moved:boolean,rotate:boolean,pointer:number}|null>(null)
   const [orbit,setOrbit]=useState(false)
   const suppressClick=useRef(false)
-  const dark=!!p.dark, routeColor=p.color??(dark?'#fafafa':'#171717')
+  const dark=!!p.dark, routeColor=p.color??ROUTE_COLORS[dark?'dark':'light'], outline=routeOutline(routeColor)
   const roadColor=p.roadColor??(dark?'#747474':'#454545')
   const halo=dark?'#171717':'#fafafa', ink=dark?'#fafafa':'#171717'
   useEffect(()=>{
@@ -51,14 +57,14 @@ export function TacticalMap(p:Props){
   const planned=useMemo(()=>new Set(route?.tasks.filter(t=>t.kind==='room').map(t=>t.id)??[]),[route])
   const selected=useMemo(()=>new Set(p.selected??[]),[p.selected])
   const marked=useMemo(()=>new Set([...selected,...planned]),[selected,planned])
-  // Match the annotated Manor plan: entry on the right, exit on the
-  // lower left. Rotate the camera, not the underlying walk/height data.
-  const {w,h}=size,rad=(view.angle+(floor===3?192:0))*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad)
+  // The game minimaps for all three floors use screen right = -mesh X
+  // and screen down = -mesh Z. Zero rotation is that shared bearing.
+  const {w,h}=size,rad=(view.angle-90)*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad)
   // Orthographic three-dimensional camera. Tilt shows real wall elevation
   // without making room boundaries into floating perspective polygons.
   const pitch=view.tilt*Math.PI/180,ct=Math.cos(pitch),st=Math.sin(pitch)
   const centerHeight=nodes[0]?.[2]??0
-  const fitBearing=(DEFAULT_VIEW.angle+(floor===3?192:0))*Math.PI/180
+  const fitBearing=-Math.PI/2
   const fc=Math.cos(fitBearing),fs=Math.sin(fitBearing)
   const ft=DEFAULT_VIEW.tilt*Math.PI/180, fct=Math.cos(ft),fst=Math.sin(ft)
   const coord=(x:number,y:number,z:number):XY=>[x*s-z*c,(z*s+x*c)*ct-(y-centerHeight)*st]
@@ -95,7 +101,7 @@ export function TacticalMap(p:Props){
   const rankedPins=points.filter(q=>{
     if(q.kind==='exit')return shownExit(q)&&(!compact||route?.exit?.id===q.id)
     if(q.kind==='room')return !compact&&(q.key||p.names)
-    if(compact)return q.kind==='portal'&&steps.some(t=>t.mode==='finalLift'&&t.node===q.node)
+    if(compact)return (q.kind==='portal'||q.kind==='lift')&&steps.some(t=>t.kind==='link'&&t.node===q.node)
     return ['card','lift','spawn','arrival','power','portal'].includes(q.kind)
   })
   const pins=rankedPins.map(q=>({q,at:q.marker?project(...q.marker):px(data.nodes[q.node])}))
@@ -159,7 +165,7 @@ export function TacticalMap(p:Props){
     }}
     onPointerCancel={()=>{drag.current=null;suppressClick.current=false}}
     onClickCapture={e=>{if(suppressClick.current&&e.detail){e.preventDefault();e.stopPropagation();suppressClick.current=false}}}>
-    {data.terrain&&<TerrainView meshes={data.terrain[floor]} camera={camera} floor={floor} lower={level==='lower'} road={roadColor} dark={dark} rooms={rooms} marked={marked} cell={data.cell} pick={picker} onReady={setGPU} segments={segments} routeColor={routeColor}/>}
+    {data.terrain&&<TerrainView meshes={data.terrain[floor]} camera={camera} floor={floor} lower={level==='lower'} road={roadColor} dark={dark} rooms={rooms} marked={marked} cell={data.cell} pick={picker} onReady={setGPU} segments={segments} routeColor={routeColor} routeOutline={outline}/>}
     <svg ref={svg} data-testid={compact?'overlay-map':'tactical-map'} data-model={gpu?'3d':'software'} data-angle={view.angle} data-tilt={view.tilt}
       viewBox={`0 0 ${w||1} ${h||1}`} className="absolute inset-0 size-full select-none active:cursor-grabbing" aria-label="可拖动的立体地图">
       {!gpu&&<g pointerEvents="none">{fallback.map(({v,color},i)=><path key={i} fill={color} d={'M'+v.map(pos=>project(...pos).map(rounded).join(',')).join('L')+'Z'}/>)}</g>}
@@ -172,16 +178,16 @@ export function TacticalMap(p:Props){
           className="focus-visible:stroke-foreground focus-visible:outline-none" style={{pointerEvents:'none'}}/>
       })}
       <g fill="none" strokeLinecap="round" strokeLinejoin="round" pointerEvents="none">
-        {!gpu&&<path d={walk} stroke={halo} strokeWidth={compact?5.5:6.3}/>}
-        <path data-route-line d={walk} stroke={routeColor} opacity={gpu?(compact?.24:0):1} strokeDasharray={gpu?'2 4':undefined} strokeWidth={compact?2.4:3.0}/>
-        {pathLegs.filter(l=>l.mode==='gate').map((l,i)=><line key={i} x1={px(data.nodes[l.from])[0]} y1={px(data.nodes[l.from])[1]} x2={px(data.nodes[l.to])[0]} y2={px(data.nodes[l.to])[1]} stroke={ink} strokeWidth={2.7} strokeDasharray="4 5"/>)}
+        {!gpu&&<path d={walk} stroke={outline} strokeWidth={compact?5.5:6.3}/>}
+        <path data-route-line d={walk} stroke={routeColor} opacity={gpu?(compact?.63:.5):1} strokeDasharray={gpu?'3 5':undefined} strokeWidth={compact?2.4:3.0}/>
+        {pathLegs.filter(l=>l.mode==='gate').map((l,i)=><line key={i} x1={px(data.nodes[l.from])[0]} y1={px(data.nodes[l.from])[1]} x2={px(data.nodes[l.to])[0]} y2={px(data.nodes[l.to])[1]} stroke={routeColor} strokeWidth={2.7} strokeDasharray="2 4"/>)}
       </g>
       {p.origin!==undefined&&onLevel(data.nodes[p.origin],floor,level)&&<circle cx={px(data.nodes[p.origin])[0]} cy={px(data.nodes[p.origin])[1]} r={5} fill={halo} stroke={ink} strokeWidth={2.5}><title>当前位置</title></circle>}
       {markers.map(({step,position:[x,y]})=><g key={step} pointerEvents="none">
         <circle cx={x} cy={y} r={7.3} fill={ink} stroke={halo} strokeWidth={1.4}/>
         <text x={x} y={y+.2} dominantBaseline="central" textAnchor="middle" fontWeight={700} fontSize={8.4} fill={halo}>{step}</text>
       </g>)}
-      {compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit'&&!pins.some(({q})=>q.kind==='portal'&&q.node===t.node)).map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
+      {compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit'&&!pins.some(({q})=>(q.kind==='portal'||q.kind==='lift')&&q.node===t.node)).map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
     </svg>
     <Button data-map-control type="button" size="icon-sm" variant={orbit?'default':'outline'} aria-pressed={orbit}
       aria-label="拖动旋转地图" title="拖动旋转，也可用鼠标右键拖动"
@@ -189,6 +195,8 @@ export function TacticalMap(p:Props){
     {pins.map(({q,at:[x,y]})=>{
       const icon=q.kind==='exit'?exitIcon(q):q.kind==='portal'?PORTAL_ICON:undefined
       const Icon=iconFor(q), card=q.key||q.kind==='card', active=marked.has(q.id)||p.spawn===q.id||p.focus===q.node
+      if(compact&&!icon)return <span key={q.id} title={q.label} style={{left:x,top:y}}
+        className="pointer-events-none absolute grid size-4 -translate-x-1/2 -translate-y-1/2 place-items-center rounded border border-border bg-background text-foreground"><Icon className="size-3"/></span>
       if(compact)return <img key={q.id} alt={q.label} title={q.label} src={icon} className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 object-contain" style={{left:x,top:y}}/>
       return <Button key={q.id} type="button" size="icon-xs" variant={active?'default':'outline'}
         aria-label={q.label+(q.key?' · 卡房':'')} aria-pressed={q.kind==='room'&&p.selecting||q.kind==='spawn'&&p.spawn!==undefined?marked.has(q.id)||p.spawn===q.id:undefined}
