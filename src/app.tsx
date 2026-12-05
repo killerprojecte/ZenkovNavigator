@@ -321,7 +321,10 @@ function Navigator(){
       </Card>:<Card className="gap-4 py-4">
         <CardHeader className="px-4"><CardTitle>本局设置</CardTitle><CardDescription>开局前选好区域、撤离方式和出生点。</CardDescription></CardHeader>
         <CardContent className="grid gap-3 px-4">
-          <div className="grid gap-2"><strong className="text-sm">探索范围</strong>
+          <div className="grid gap-2"><div className="flex items-center justify-between gap-2"><strong className="text-sm">探索范围</strong>
+              <Button size="sm" variant="outline" disabled={current.mode==='selected'&&current.selected.length===0}
+                onClick={()=>{setDraft(prev=>({...prev,mode:'selected',selected:[]}));setFocus(undefined)}}>重置选区</Button>
+            </div>
             <Options label="探索范围" value={current.mode} options={[[ 'selected','地图选区'],['all','全部区域']]} pick={v=>{update('mode',v);if(floor===3){changeFloor(1);closeRegion()}}}/>
             <Toggle label="前往顶层 · 阿塔庄园" checked={current.top} onChange={v=>update('top',v)}/>
             {current.top&&<><Options label="顶层探索" value={current.topMode} options={[[ 'loot','有箱区域'],['all','顶层全图']]} pick={v=>update('topMode',v)}/><Toggle label="已持顶层门禁卡" detail="没有卡时不会穿过门禁。" checked={current.topCard} onChange={v=>update('topCard',v)}/></>}
