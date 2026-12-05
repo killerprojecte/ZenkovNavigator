@@ -9,3 +9,5 @@ The pinned UI UX Pro Max workflow generates the reference brief and shadcn / acc
 - No automatic scrolling or repaint loop. Movement confirmation or manual layer change updates the picture; all steps remain scrollable.
 
 - Desktop drags with left to pan and right to orbit; touch uses the explicit orbit toggle. Use one fixed camera pivot and no ease-in-out on anchored pins.
+
+- Walking segments use the same step number and ink as the instructions. Use a contrast outline, sequenced arrows, alternate lanes only on shared walk edges, and a step-only view on both map and overlay. No new route edges or artificial detours are introduced by the presentation.

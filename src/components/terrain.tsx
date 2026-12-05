@@ -5,7 +5,7 @@ import type { Node, Terrain, Floor } from '@/lib/types'
 export type Camera={w:number,h:number,scale:number,c:number,s:number,ct:number,st:number,x:number,y:number,height:number,ceiling:number}
 export type RoomCells={id:string;nodes:Node[]}
 export type Picker=(x:number,y:number)=>string|undefined
-export type Road=[Node,Node]
+export type Road={nodes:Node[];ink:string;outline:string;width:number}
 type V=[number,number,number]
 const vertex=`
 attribute vec3 position, color;
@@ -64,12 +64,13 @@ function roomRows(rooms:RoomCells[],cell:number,highlight?:Set<string>){
   }
   return new Float32Array(vertices)
 }
-function roadRows(segments:Road[],color:V,scale:number,outline:V){
+function roadRows(segments:Road[],scale:number){
   const verts:number[]=[]
-  const paint=(width:number,lift:number,tint:V)=>{
+  const paint=(nodes:Node[],width:number,lift:number,tint:V)=>{
     const half=width/Math.max(.1,scale)/2
     const caps=new Set<Node>()
-    for(const [a,b] of segments){
+    for(let i=1;i<nodes.length;i++){
+      const a=nodes[i-1],b=nodes[i]
       const [,ax,ay,az]=a,[,bx,by,bz]=b
       const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz)
       if(!len)continue
@@ -83,7 +84,8 @@ function roadRows(segments:Road[],color:V,scale:number,outline:V){
       verts.push(x,y+lift,z,...tint,x+half*Math.cos(a),y+lift,z+half*Math.sin(a),...tint,x+half*Math.cos(b),y+lift,z+half*Math.sin(b),...tint)
     }
   }
-  paint(6.4,.10,outline);paint(3.6,.15,color)
+  for(const s of segments)paint(s.nodes,s.width+1.6,.10,rgb(s.outline))
+  for(const s of segments)paint(s.nodes,s.width,.15,rgb(s.ink))
   return new Float32Array(verts)
 }
 
@@ -164,13 +166,13 @@ function setup(canvas:HTMLCanvasElement){
   }}
 }
 
-export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments,routeColor,routeOutline}:{
-  segments:Road[];routeColor:string;routeOutline:string;meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
+export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments}:{
+  segments:Road[];meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
 }){
   const canvas=useRef<HTMLCanvasElement>(null), gpu=useRef<ReturnType<typeof setup>>(undefined)
   const land=useMemo(()=>terrainRows(meshes,lower,floor===3,rgb(road),dark),[meshes,floor,lower,road,dark])
   const targets=useMemo(()=>roomRows(rooms,cell),[rooms,cell])
-  const ribbons=useMemo(()=>roadRows(segments,rgb(routeColor),camera.scale,rgb(routeOutline)),[segments,routeColor,camera.scale,routeOutline])
+  const ribbons=useMemo(()=>roadRows(segments,camera.scale),[segments,camera.scale])
   const selected=useMemo(()=>roomRows(rooms,cell,marked),[rooms,cell,marked])
   useEffect(()=>{
     const c=canvas.current;if(!c)return

@@ -73,14 +73,14 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
     for(const leg of s.legs){
       if(leg.mode!=='walk'){
         const f=map.nodes[leg.from][0], dest=map.nodes[leg.to][0]
-        route.tasks.push({id:'leg:'+route.legs.length,label:leg.label??'乘坐交通工具',kind:'link',floor:f,node:leg.from,mode:leg.mode,detail:leg.reference?'参考连接：端点尚未实机核对':leg.mode==='finalLift'?'可借梯厅从另一入口离开':undefined})
-        if(f!==dest)route.tasks.push({id:'arrive:'+leg.to,label:'到达'+FLOOR_NAMES[dest],kind:'arrive',floor:dest,node:leg.to})
+        route.tasks.push({id:'leg:'+route.legs.length,label:leg.label??'乘坐交通工具',kind:'link',floor:f,node:leg.from,afterLeg:route.legs.length,mode:leg.mode,detail:leg.reference?'参考连接：端点尚未实机核对':leg.mode==='finalLift'?'可借梯厅从另一入口离开':undefined})
+        if(f!==dest)route.tasks.push({id:'arrive:'+leg.to,label:'到达'+FLOOR_NAMES[dest],kind:'arrive',floor:dest,node:leg.to,afterLeg:route.legs.length+1})
         if(leg.mode!=='gate')route.transfers++
       } else route.walking+=leg.sec
       const unlocked=t.bits[leg.to]&~route.power
       if(unlocked){
         const p=map.points.find(p=>p.kind==='power'&&p.node===leg.to)
-        if(p)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'power',label:'开启'+FLOOR_NAMES[p.floor]+'总控电闸'})
+        if(p)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'power',afterLeg:route.legs.length+1,label:'开启'+FLOOR_NAMES[p.floor]+'总控电闸'})
         route.power|=unlocked
       }
       route.legs.push(leg)
@@ -89,7 +89,7 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
   }
   if(t.bits[at]&~route.power){
     const p=map.points.find(p=>p.kind==='power'&&p.node===at)
-    if(p)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'power',label:'开启'+FLOOR_NAMES[p.floor]+'总控电闸'})
+    if(p)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'power',afterLeg:route.legs.length,label:'开启'+FLOOR_NAMES[p.floor]+'总控电闸'})
     route.power|=t.bits[at]
   }
   const objective:Exit=c.top?'top':c.exit
@@ -117,11 +117,11 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
   }
   const visit=(p:Point,s:Search)=>{
     append(s)
-    route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',label:p.label})
+    route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',afterLeg:route.legs.length,label:p.label})
   }
   const endAt=(s:Search)=>{
     append(s);route.exit=exits.find(p=>p.node===at)
-    if(route.exit)route.tasks.push({id:route.exit.id,node:at,floor:route.exit.floor,kind:'exit',label:route.exit.label,detail:objective==='final'?'单向裂隙：进入即离开本地图，不能借此返回':undefined})
+    if(route.exit)route.tasks.push({id:route.exit.id,node:at,floor:route.exit.floor,kind:'exit',afterLeg:route.legs.length,label:route.exit.label,detail:objective==='final'?'单向裂隙：进入即离开本地图，不能借此返回':undefined})
   }
   // For small waypoint sets, optimize the destination too rather than first
   // visiting the nearest room and discovering an expensive last leg. The bitset
@@ -174,7 +174,7 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
       if(!got){route.unreachable.push(...todo);break}
       append(got)
       for(let i=todo.length-1;i>=0;i--)if(todo[i].node===at){
-        const p=todo[i];route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',label:p.label});todo.splice(i,1)
+        const p=todo[i];route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',afterLeg:route.legs.length,label:p.label});todo.splice(i,1)
       }
     }
   }
