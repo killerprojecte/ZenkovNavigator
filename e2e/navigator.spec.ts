@@ -54,7 +54,7 @@ test('mobile: direct pointer selection, card room badges, and no horizontal over
   await expect(page.getByRole('button',{name:/地图区域：/})).toHaveCount(0)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390)
   await page.getByRole('button',{name:'开始导航'}).click()
-  await expect(mobileMap.locator('[data-route-arrow]').first()).toBeVisible()
+  await expect(mobileMap.getByTestId('terrain-model')).toHaveAttribute('data-world-arrows',/^[1-9]/)
   await page.screenshot({path:'test-results/mobile-route.png',fullPage:true,animations:'disabled'})
 })
 
@@ -86,6 +86,8 @@ test('popup follows actual location, shows a fitted route, and splits Manor heig
   })
   expect(fits).toBe(true)
   await expect(overlay.locator('[data-room="Lv3_MemoryCenter"]')).toHaveCount(0)
+  await expect(pop.getByTestId('terrain-model')).toHaveAttribute('data-world-arrows',/^[1-9]/)
+  await expect(overlay.locator('[data-route-walk]')).toHaveAttribute('visibility','hidden')
   await page.screenshot({path:'test-results/manor-upper.png',fullPage:true})
   await pop.screenshot({path:'test-results/manor-overlay.png'})
   await pop.getByRole('tab',{name:'主机区下段'}).click()
@@ -151,6 +153,25 @@ test('fixed marker anchors pan with the model, right-drag orbits, and the map su
   await expect(map).toHaveAttribute('data-model','3d')
   const cards=region.locator('[data-map-marker="key-room"]')
   await expect(cards).toHaveCount(2)
+  const terrain=region.getByTestId('terrain-model')
+  await expect(terrain).toHaveAttribute('data-surface-marks',/^[1-9]/)
+  await expect(cards.first()).toHaveAttribute('data-surface-anchor','true')
+  const goldenPixels=async()=>{
+    const png=(await terrain.screenshot({animations:'disabled'})).toString('base64')
+    return page.evaluate(async png=>{
+      const im=new Image();im.src='data:image/png;base64,'+png;await im.decode()
+      const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight
+      const g=c.getContext('2d')!;g.drawImage(im,0,0)
+      const data=g.getImageData(0,0,c.width,c.height).data
+      let x=0,y=0,count=0
+      for(let i=0;i<data.length;i+=4)if(data[i]>170&&data[i+1]>90&&data[i+1]<225&&data[i+2]<100){
+        x+=(i/4)%c.width;y+=Math.floor(i/4/c.width);count++
+      }
+      return {x:x/count,y:y/count,count}
+    },png)
+  }
+  await expect.poll(async()=>(await goldenPixels()).count).toBeGreaterThan(12)
+  const paintedBefore=await goldenPixels()
   await expect(region.getByRole('button',{name:/· 卡房$/})).toHaveCount(2)
   const box=await map.boundingBox()
   const pin=await cards.first().boundingBox()
@@ -163,6 +184,9 @@ test('fixed marker anchors pan with the model, right-drag orbits, and the map su
   const panned=await cards.first().boundingBox()
   expect(panned!.x-pin!.x).toBeCloseTo(55,3)
   expect(panned!.y-pin!.y).toBeCloseTo(32,3)
+  const paintedAfter=await goldenPixels()
+  expect(Math.abs(paintedAfter.x-paintedBefore.x-55)).toBeLessThan(2.2)
+  expect(Math.abs(paintedAfter.y-paintedBefore.y-32)).toBeLessThan(2.2)
   expect(await map.evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(false)
   expect(await page.locator('h1').evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(true)
   await page.mouse.move(x,y);await page.mouse.down({button:'right'});await page.mouse.move(x+110,y+65,{steps:6});await page.mouse.up({button:'right'})
@@ -280,7 +304,7 @@ test('recovers the game minimap heading from old settings on all floors and keep
   await expect(route.first()).toHaveAttribute('d',/^M/)
   const colors=()=>route.evaluateAll(paths=>new Set(paths.map(p=>p.getAttribute('stroke'))).size)
   expect(await colors()).toBeGreaterThan(1)
-  await expect(map.locator('[data-route-arrow]').first()).toBeVisible()
+  await expect(page.getByTestId('terrain-model')).toHaveAttribute('data-world-arrows',/^[1-9]/)
   const stepNumber=await route.first().getAttribute('data-route-line')
   const step=page.locator('button').filter({has:page.locator(`[data-step-number="${stepNumber}"]`)}).first()
   const original=await route.count()
@@ -294,7 +318,7 @@ test('recovers the game minimap heading from old settings on all floors and keep
   const firstLight=await route.first().getAttribute('stroke')
   await page.emulateMedia({colorScheme:'dark'})
   await expect(route.first()).not.toHaveAttribute('stroke',firstLight!)
-  await expect(route.first()).toHaveAttribute('stroke-dasharray','3 5')
+  await expect(map.locator('[data-route-walk]')).toHaveAttribute('visibility','hidden')
   expect(await colors()).toBeGreaterThan(1)
   await page.screenshot({path:'test-results/desktop-route-dark.png',fullPage:true,animations:'disabled'})
 })

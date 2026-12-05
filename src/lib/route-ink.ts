@@ -88,14 +88,14 @@ export function directionalArrows(points:XY[],spacing:number,phase=.52){
   const total=lengths.reduce((a,b)=>a+b,0)
   if(total<13)return []
   const count=Math.max(1,Math.floor(total/spacing))
-  const arrows:{at:XY;angle:number}[]=[]
+  const arrows:{at:XY;angle:number;edge:number;fraction:number}[]=[]
   let i=0,prefix=0
   for(let j=0;j<count;j++){
     const cursor=total*(j+phase)/count
     while(i<lengths.length-1&&prefix+lengths[i]<cursor)prefix+=lengths[i++]
     if(!lengths[i])continue
     const [x,y]=points[i], [u,v]=points[i+1], fract=(cursor-prefix)/lengths[i]
-    arrows.push({at:[x+(u-x)*fract,y+(v-y)*fract],angle:Math.atan2(v-y,u-x)*180/Math.PI})
+    arrows.push({at:[x+(u-x)*fract,y+(v-y)*fract],angle:Math.atan2(v-y,u-x)*180/Math.PI,edge:i,fraction:fract})
   }
   return arrows
 }

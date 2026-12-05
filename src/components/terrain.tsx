@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
+import { makeMarkAtlas, markSignature, surfaceRows } from './surface-marks'
+import type { SurfaceMark } from './surface-marks'
 import type { Node, Terrain, Floor } from '@/lib/types'
 
 export type Camera={w:number,h:number,scale:number,c:number,s:number,ct:number,st:number,x:number,y:number,height:number,ceiling:number}
@@ -30,7 +32,16 @@ varying vec3 tint;
 varying highp float height;
 uniform float alpha;
 uniform highp float ceiling;
-void main() { if(height > ceiling) discard; gl_FragColor=vec4(tint,alpha); }`
+uniform bool decals;
+uniform sampler2D atlas;
+void main() {
+  if(height > ceiling + (decals ? .20 : 0.0)) discard;
+  if (decals) {
+    vec4 mark=texture2D(atlas,tint.xy);
+    if(mark.a < .08) discard;
+    gl_FragColor=mark;
+  } else gl_FragColor=vec4(tint,alpha);
+}`
 
 function rgb(hex:string):V {return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255) as V}
 function terrainRows(meshes:Terrain[],lower:boolean,split:boolean,base:V,dark:boolean){
@@ -106,8 +117,10 @@ function setup(canvas:HTMLCanvasElement){
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){gl.deleteProgram(pr);return}
   const pos=gl.getAttribLocation(pr,'position'),rgb=gl.getAttribLocation(pr,'color')
   const loc=(s:string)=>gl.getUniformLocation(pr,s)
-  const origin=loc('origin'),bearing=loc('bearing'),scale=loc('scale'),alpha=loc('alpha'),ceiling=loc('ceiling')
-  const slots=Array.from({length:4},()=>({buffer:gl.createBuffer()!,data:null as Float32Array|null}))
+  const origin=loc('origin'),bearing=loc('bearing'),scale=loc('scale'),alpha=loc('alpha'),ceiling=loc('ceiling'),decals=loc('decals')
+  const texture=gl.createTexture()!
+  let drawnAtlas:HTMLCanvasElement|undefined
+  const slots=Array.from({length:5},()=>({buffer:gl.createBuffer()!,data:null as Float32Array|null}))
   function bufferAt(n:number,data:Float32Array){
     const slot=slots[n];gl!.bindBuffer(gl!.ARRAY_BUFFER,slot.buffer)
     if(slot.data!==data){gl!.bufferData(gl!.ARRAY_BUFFER,data,gl!.STATIC_DRAW);slot.data=data}
@@ -122,10 +135,10 @@ function setup(canvas:HTMLCanvasElement){
     gl.uniform3f(origin,cam.x,cam.y,cam.height)
     gl.uniform4f(bearing,cam.c,cam.s,cam.ct,cam.st)
     gl.uniform2f(scale,cam.scale*2/cam.w,cam.scale*2/cam.h)
-    gl.uniform1f(alpha,1);gl.uniform1f(ceiling,cam.ceiling-cam.height)
+    gl.uniform1f(alpha,1);gl.uniform1i(decals,0);gl.uniform1f(ceiling,cam.ceiling-cam.height)
   }
   const limits=gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array
-  const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array)=>{
+  const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array,art?:HTMLCanvasElement,surface?:Float32Array)=>{
     const dpr=Math.min(devicePixelRatio||1,3,Math.sqrt(8_300_000/(cam.w*cam.h)),limits[0]/cam.w,limits[1]/cam.h)
     const w=Math.max(1,Math.round(cam.w*dpr)),h=Math.max(1,Math.round(cam.h*dpr))
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
@@ -134,6 +147,19 @@ function setup(canvas:HTMLCanvasElement){
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false)
     gl.uniform1f(alpha,.22);bufferAt(2,selected)
     gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(alpha,1);bufferAt(3,route)
+    if(art&&surface?.length){
+      gl.bindTexture(gl.TEXTURE_2D,texture)
+      if(art!==drawnAtlas){
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,art)
+        drawnAtlas=art
+      }
+      gl.enable(gl.BLEND);gl.depthMask(false);gl.uniform1i(decals,1);bufferAt(4,surface)
+      gl.uniform1i(decals,0);gl.depthMask(true);gl.disable(gl.BLEND)
+    }
   }
   // A single non-MSAA pixel keeps room IDs exact at triangle edges and
   // doesn't overwrite (or force a second redraw of) the onscreen map.
@@ -162,14 +188,31 @@ function setup(canvas:HTMLCanvasElement){
   }
   return {render,read,dispose:()=>{
     for(const slot of slots)gl.deleteBuffer(slot.buffer)
-    gl.deleteRenderbuffer(hitColor);gl.deleteRenderbuffer(hitDepth);gl.deleteFramebuffer(hit);gl.deleteProgram(pr)
+    gl.deleteTexture(texture);gl.deleteRenderbuffer(hitColor);gl.deleteRenderbuffer(hitDepth);gl.deleteFramebuffer(hit);gl.deleteProgram(pr)
   }}
 }
 
-export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments}:{
-  segments:Road[];meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
+export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments,decals}:{
+  segments:Road[];decals:SurfaceMark[];meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
 }){
   const canvas=useRef<HTMLCanvasElement>(null), gpu=useRef<ReturnType<typeof setup>>(undefined)
+  const [images,setImages]=useState(new Map<string,HTMLImageElement>())
+  const sources=JSON.stringify([...new Set(decals.flatMap(m=>m.style.kind==='image'&&m.style.detail?[m.style.detail]:[]))].sort())
+  useEffect(()=>{
+    let ignore=false
+    const files=JSON.parse(sources) as string[]
+    const missing=files.filter(src=>!images.has(src))
+    if(!missing.length)return
+    void Promise.all(missing.map(async src=>{
+      const image=new Image()
+      image.src=src
+      try{await image.decode();return [src,image] as const}catch{return undefined}
+    })).then(rows=>{if(!ignore&&rows.some(Boolean))setImages(old=>new Map([...old,...rows.flatMap(r=>r?[r]:[])]))})
+    return()=>{ignore=true}
+  },[sources,images])
+  const signature=markSignature(decals)
+  const atlas=useMemo(()=>makeMarkAtlas(signature,images),[signature,images])
+  const decalsRows=useMemo(()=>surfaceRows(decals,atlas,camera),[decals,atlas,camera])
   const land=useMemo(()=>terrainRows(meshes,lower,floor===3,rgb(road),dark),[meshes,floor,lower,road,dark])
   const targets=useMemo(()=>roomRows(rooms,cell),[rooms,cell])
   const ribbons=useMemo(()=>roadRows(segments,camera.scale),[segments,camera.scale])
@@ -184,10 +227,10 @@ export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,ce
     c.addEventListener('webglcontextrestored',restored)
     return()=>{gpu.current?.dispose();gpu.current=undefined;c.removeEventListener('webglcontextlost',lost);c.removeEventListener('webglcontextrestored',restored)}
   },[onReady])
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     if(!camera.w||!camera.h)return
     const c=canvas.current
-    const draw=()=>{if(!document.hidden)gpu.current?.render(camera,land,selected,ribbons)}
+    const draw=()=>{if(!document.hidden)gpu.current?.render(camera,land,selected,ribbons,atlas?.canvas,decalsRows)}
     draw()
     c?.addEventListener('webglcontextrestored',draw);document.addEventListener('visibilitychange',draw);window.addEventListener('resize',draw)
     pick.current=(x,y)=>{
@@ -196,6 +239,6 @@ export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,ce
       return rooms[i-1]?.id
     }
     return()=>{pick.current=null;c?.removeEventListener('webglcontextrestored',draw);document.removeEventListener('visibilitychange',draw);window.removeEventListener('resize',draw)}
-  },[camera,land,selected,targets,rooms,pick,ribbons])
-  return <canvas className="pointer-events-none absolute inset-0 size-full" ref={canvas} data-testid="terrain-model" aria-hidden/>
+  },[camera,land,selected,targets,rooms,pick,ribbons,atlas,decalsRows])
+  return <canvas className="pointer-events-none absolute inset-0 size-full" ref={canvas} data-testid="terrain-model" data-surface-marks={decals.length} data-world-arrows={decals.filter(d=>d.style.kind==='arrow').length} aria-hidden/>
 }

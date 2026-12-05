@@ -172,15 +172,27 @@ it('uses one authored card marker per room and exactly two on 1F',()=>{
   expect(bottom.find(p=>p.id==='Lv1_Storage_Room2')?.marker).toEqual([6.3,31.06,-65.61])
 })
 
-it('routes from the Manor entrance around the back of the ring, not through the front wall',()=>{
+it('takes the rear corridor from the Manor spawn to the actual garden card gate',()=>{
   const node=(id:string)=>data.points.find(p=>p.id===id)!.node
-  const from=node('manor-arrival'), to=node('Lv3_Entrance')
-  const route=shortest(data,topology(data,{...initial,top:true,topCard:false}),from,0,new Set([to]),{floorMin:3,floorMax:3,transit:false})
-  expect(route).not.toBeNull()
-  const crossings=route!.legs.filter(l=>(data.nodes[l.from][3]>.8)!==(data.nodes[l.to][3]>.8))
-  expect(crossings).not.toHaveLength(0)
-  expect(crossings.every(l=>data.nodes[l.from][1]<-10.4&&data.nodes[l.to][1]<-10.4)).toBe(true)
-  expect(route!.legs.some(l=>data.nodes[l.to][1]<=-14.4&&data.nodes[l.to][3]>10)).toBe(true)
+  const from=node('manor-arrival'), door=node('manor-garden-front'), garden=node('Lv3_Garden')
+  const fromGrid=data.nodes.findIndex(n=>n[0]===3&&n[1]===-9.6&&n[3]===35.2&&n[2]<1701)
+  const toGrid=data.nodes.findIndex(n=>n[0]===3&&n[1]===-11.2&&n[3]===35.2&&n[2]<1701)
+  expect(fromGrid).toBeGreaterThan(-1)
+  expect(toGrid).toBeGreaterThan(-1)
+  const config={...initial,top:true,topCard:true}
+  const graph=topology(data,config), options={floorMin:3,floorMax:3} as const
+  expect(graph.graph[fromGrid].some(l=>l.to===toGrid)).toBe(false)
+  const result=shortest(data,graph,from,0,new Set([garden]),options)!
+  expect(result).not.toBeNull()
+  const gateIndex=result.legs.findIndex(l=>l.mode==='gate')
+  expect(gateIndex).toBeGreaterThan(0)
+  expect(result.legs[gateIndex].from).toBe(door)
+  const corridor=result.legs.slice(0,gateIndex)
+  expect(corridor.some(l=>data.nodes[l.to][1]<=-12&&data.nodes[l.to][3]<=6)).toBe(true)
+  expect(corridor.some(l=>data.nodes[l.to][1]<=-12&&data.nodes[l.to][3]>=28)).toBe(true)
+  expect(corridor.every(l=>l.mode==='walk')).toBe(true)
+  const noCard=shortest(data,topology(data,{...config,topCard:false}),from,0,new Set([garden]),options)
+  expect(noCard).toBeNull()
 })
 
 it('separates known room-door and corridor thresholds without blocking normal walking',()=>{

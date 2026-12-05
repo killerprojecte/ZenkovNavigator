@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownToLine, DoorOpen, Flag, MapPin, Orbit, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { TerrainView } from '@/components/terrain'
+import type { SurfaceMark } from '@/components/surface-marks'
 import type { Picker, RoomCells, Road } from '@/components/terrain'
 import { directionalArrows, numberedTasks, routeOutline, segmentColor, walkStrokes } from '@/lib/route-ink'
 import type { MapData, Floor, Point, Route, Node } from '@/lib/types'
@@ -17,6 +18,7 @@ export const EXIT_ICON=marker('PointIconEvacuate.png')
 export const PORTAL_ICON=marker('Zenkov_MapIcon27.png')
 const shownExit=(q:Point)=>q.kind==='exit'&&(q.exit==='top'||q.exit==='final'||q.id==='173200090:201')
 const exitIcon=(q:Point)=>q.exit==='final'?marker('PointIconBoss03.png'):EXIT_ICON
+const pinImage=(q:Point)=>q.key||q.kind==='card'?KEY_ICON:q.kind==='exit'?exitIcon(q):q.kind==='portal'?PORTAL_ICON:undefined
 type Props={data:MapData,floor:Floor,level:MapLevel,ceiling?:number,view:MapView,route?:Route,color?:string,roadColor?:string,names?:boolean,spawn?:string,selected?:string[],selecting?:boolean,locating?:boolean,origin?:number,focus?:number,focusedStep?:number,dark?:boolean,fitRoute?:boolean,compact?:boolean,onView:(view:MapView)=>void,onPoint?:(point:Point)=>void}
 type XY=[number,number]
 const rounded=(x:number)=>Math.round(x*100)/100
@@ -98,31 +100,60 @@ export function TacticalMap(p:Props){
     if(compact)return (q.kind==='portal'||q.kind==='lift')&&steps.some(t=>t.kind==='link'&&t.node===q.node)
     return ['card','lift','spawn','arrival','power','portal'].includes(q.kind)
   })
-  const pins=rankedPins.map(q=>({q,at:q.marker?project(...q.marker):px(data.nodes[q.node])}))
+  const pins=rankedPins.map(q=>{
+    const node:Node=q.marker?[q.floor,...q.marker]:data.nodes[q.node]
+    return {q,node,at:px(node)}
+  })
     .filter(({q,at:[x,y]})=>(q.marker?.[1]??-Infinity)<=ceiling&&x>=-12&&x<=w+12&&y>=-12&&y<=h+12)
   const drawn=segments.map(s=>({s,points:s.nodes.map(px)}))
   const gates=numbered.filter(({task,step})=>task.mode==='gate'&&(p.focusedStep===undefined||p.focusedStep===step)).flatMap(({task,step})=>{
     const l=route?.legs[task.afterLeg??Number(task.id.split(':')[1])]
     if(!l||l.mode!=='gate'||!onLevel(data.nodes[l.to],floor,level)||data.nodes[l.to][2]>ceiling)return []
-    return [{from:px(data.nodes[l.from]),to:px(data.nodes[l.to]),ink:segmentColor(step,dark,p.color),step}]
+    return [{nodes:[data.nodes[l.from],data.nodes[l.to]],from:px(data.nodes[l.from]),to:px(data.nodes[l.to]),ink:segmentColor(step,dark,p.color),step}]
   })
-  const arrows:{step:number;at:XY;angle:number;ink:string;outline:string}[]=[]
-  const markers:{step:number;position:XY;ink:string;outline:string}[]=[]
+  const arrows:{step:number;at:XY;angle:number;ink:string;outline:string;node:Node;direction:[number,number]}[]=[]
+  const markers:{step:number;position:XY;ink:string;outline:string;node:Node}[]=[]
   for(const {task,step} of numbered){
     if((task.kind!=='room'&&!segments.some(s=>s.step===step))||p.focusedStep!==undefined&&p.focusedStep!==step)continue
     const position=px(data.nodes[task.node]),[x,y]=position
     if(x<10||x>w-10||y<10||y>h-10||[...markers.map(m=>m.position),...pins.map(q=>q.at)].some(([u,v])=>Math.hypot(x-u,y-v)<16))continue
     const ink=segmentColor(step,dark,p.color)
-    markers.push({step,position,ink,outline:routeOutline(ink)})
+    markers.push({step,position,ink,outline:routeOutline(ink),node:data.nodes[task.node]})
   }
+  const occupied=[...pins.map(q=>q.at),...markers.map(q=>q.position)]
   for(const {s,points} of drawn){
-    const occupied=[...pins.map(q=>q.at),...markers.map(q=>q.position)]
-    const opt=(p:XY)=>p[0]>=8&&p[0]<=w-8&&p[1]>=8&&p[1]<=h-8&&!occupied.some(([x,y])=>Math.hypot(p[0]-x,p[1]-y)<11)&&!arrows.some(({at:[x,y]})=>Math.hypot(p[0]-x,p[1]-y)<10)
     const phase=.30+.12*(s.step%4)
-    const candidates=directionalArrows(points,compact?40:60,phase).filter(({at})=>opt(at))
-    const fitted=candidates.length?candidates:directionalArrows(points,compact?40:60,1-phase).filter(({at})=>opt(at)).slice(0,1)
-    for(const d of fitted)arrows.push({...d,step:s.step,ink:s.ink,outline:s.outline})
+    // Space arrows along the actual ground path, not the flattened preview.
+    // Panning/rotating can't move one to a different place along its segment.
+    const ground:XY[]=s.nodes.map(n=>[n[1]*scale,n[3]*scale])
+    for(const d of directionalArrows(ground,compact?40:60,phase)){
+      const [f,x,y,z]=s.nodes[d.edge], [,u,v,w]=s.nodes[d.edge+1]
+      const len=Math.hypot(u-x,w-z)
+      if(!len)continue
+      const node:Node=[f,x+(u-x)*d.fraction,y+(v-y)*d.fraction,z+(w-z)*d.fraction]
+      const at=px(node)
+      if(at[0]<8||at[0]>size.w-8||at[1]<8||at[1]>size.h-8||occupied.some(([x,y])=>Math.hypot(at[0]-x,at[1]-y)<10))continue
+      const [sx,sy]=points[d.edge],[ex,ey]=points[d.edge+1]
+      arrows.push({at,angle:Math.atan2(ey-sy,ex-sx)*180/Math.PI,step:s.step,ink:s.ink,outline:s.outline,
+        node,direction:[(u-x)/len,(w-z)/len]})
+      occupied.push(at)
+    }
   }
+  const decals:SurfaceMark[]=pins.map(({q,node})=>{
+    const img=pinImage(q), active=marked.has(q.id)||p.spawn===q.id||p.focus===q.node
+    return {node,pixels:compact?23:24,style:{kind:img?'image':q.kind==='spawn'?'text':q.kind==='arrival'?'flag':q.kind==='lift'?'lift':q.kind==='power'?'power':'pin',
+      color:active?ink:halo,edge:active?halo:ink,detail:img??(q.kind==='spawn'?q.label.match(/\d+$/)?.[0]:undefined)}}
+  })
+  if(p.origin!==undefined){
+    const node=data.nodes[p.origin]
+    if(onLevel(node,floor,level)&&node[2]<=ceiling)decals.push({node,pixels:13,style:{kind:'dot',color:halo,edge:ink}})
+  }
+  for(const a of arrows)decals.push({node:a.node,direction:a.direction,pixels:compact?13:15,style:{kind:'arrow',color:a.ink,edge:a.outline}})
+  for(const m of markers)decals.push({node:m.node,pixels:compact?18:21,style:{kind:'text',color:m.ink,edge:m.outline,detail:String(m.step)}})
+  const groundRoads=useMemo(()=>[...segments,...gates.flatMap(g=>{
+    const [a,b]=g.nodes, t=(s:number):Node=>[a[0],a[1]+(b[1]-a[1])*s,a[2]+(b[2]-a[2])*s,a[3]+(b[3]-a[3])*s]
+    return [[0,.23],[.39,.61],[.77,1]].map(([from,to])=>({nodes:[t(from),t(to)],ink:g.ink,outline:routeOutline(g.ink),width:2.2}))
+  })],[segments,route,floor,level,p.focusedStep,ceiling,dark,p.color])
   // Software fallback retains the original triangular geometry and depth order
   // rather than covering the floor with rectangular region outlines.
   const fallback=useMemo(()=>{
@@ -176,7 +207,7 @@ export function TacticalMap(p:Props){
     }}
     onPointerCancel={()=>{drag.current=null;suppressClick.current=false}}
     onClickCapture={e=>{if(suppressClick.current&&e.detail){e.preventDefault();e.stopPropagation();suppressClick.current=false}}}>
-    {data.terrain&&<TerrainView meshes={data.terrain[floor]} camera={camera} floor={floor} lower={level==='lower'} road={roadColor} dark={dark} rooms={rooms} marked={marked} cell={data.cell} pick={picker} onReady={setGPU} segments={segments}/>}
+    {data.terrain&&<TerrainView meshes={data.terrain[floor]} camera={camera} floor={floor} lower={level==='lower'} road={roadColor} dark={dark} rooms={rooms} marked={marked} cell={data.cell} pick={picker} onReady={setGPU} segments={groundRoads} decals={decals}/>}
     <svg ref={svg} data-testid={compact?'overlay-map':'tactical-map'} data-model={gpu?'3d':'software'} data-angle={view.angle} data-tilt={view.tilt}
       viewBox={`0 0 ${w||1} ${h||1}`} className="absolute inset-0 size-full select-none active:cursor-grabbing" aria-label="可拖动的立体地图">
       {!gpu&&<g pointerEvents="none">{fallback.map(({v,color},i)=><path key={i} fill={color} d={'M'+v.map(pos=>project(...pos).map(rounded).join(',')).join('L')+'Z'}/>)}</g>}
@@ -188,41 +219,42 @@ export function TacticalMap(p:Props){
           fill="transparent" stroke={!gpu&&marked.has(r.id)?ink:'transparent'} strokeWidth={1.5}
           className="focus-visible:stroke-foreground focus-visible:outline-none" style={{pointerEvents:'none'}}/>
       })}
-      <g data-route-walk="" fill="none" strokeLinecap="round" strokeLinejoin="round" pointerEvents="none">
+      <g data-route-walk="" visibility={gpu?'hidden':undefined} fill="none" strokeLinecap="round" strokeLinejoin="round" pointerEvents="none">
         {drawn.map(({s,points},i)=>{
           const d=points.map((xy,j)=>(j?'L':'M')+xy.map(rounded).join(',')).join('')
           return <g key={s.step+':'+i}>
             {!gpu&&<path d={d} stroke={s.outline} strokeWidth={s.width+1.6}/>}
-            <path data-route-line={s.step} d={d} stroke={s.ink} opacity={gpu?(compact?.55:.45):1} strokeDasharray={gpu?'3 5':undefined} strokeWidth={s.width*.65}/>
+            <path data-route-line={s.step} d={d} stroke={s.ink} opacity={1} strokeWidth={s.width*.65}/>
           </g>
         })}
         {gates.map(({step,from,to,ink})=><line key={step} x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} stroke={ink} strokeWidth={2.7} strokeDasharray="2 4"/>)}
       </g>
-      <g pointerEvents="none" aria-hidden="true">
+      <g pointerEvents="none" visibility={gpu?'hidden':undefined} aria-hidden="true">
         {arrows.map(({step,at:[x,y],angle,ink,outline},i)=><path key={step+':'+i} data-route-arrow={step} d={compact?'M -3 -3 L 3.7 0 L -3 3 Z':'M -4 -3.7 L 4.5 0 L -4 3.7 Z'} fill={ink} stroke={outline}
           strokeWidth={1.2} strokeLinejoin="round" transform={`translate(${rounded(x)} ${rounded(y)}) rotate(${rounded(angle)})`}/>)}
       </g>
-      {p.origin!==undefined&&onLevel(data.nodes[p.origin],floor,level)&&<circle cx={px(data.nodes[p.origin])[0]} cy={px(data.nodes[p.origin])[1]} r={5} fill={halo} stroke={ink} strokeWidth={2.5}><title>当前位置</title></circle>}
-      {markers.map(({step,position:[x,y],ink,outline})=><g key={step} pointerEvents="none">
+      {!gpu&&p.origin!==undefined&&onLevel(data.nodes[p.origin],floor,level)&&<circle cx={px(data.nodes[p.origin])[0]} cy={px(data.nodes[p.origin])[1]} r={5} fill={halo} stroke={ink} strokeWidth={2.5}><title>当前位置</title></circle>}
+      {!gpu&&markers.map(({step,position:[x,y],ink,outline})=><g key={step} pointerEvents="none">
         <circle cx={x} cy={y} r={step>99?9:7.3} fill={ink} stroke={outline} strokeWidth={1.4}/>
         <text x={x} y={y+.2} dominantBaseline="central" textAnchor="middle" fontWeight={700} fontSize={8.4} fill={outline}>{step}</text>
       </g>)}
-      {compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit'&&!pins.some(({q})=>(q.kind==='portal'||q.kind==='lift')&&q.node===t.node)).map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
+      {!gpu&&compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit'&&!pins.some(({q})=>(q.kind==='portal'||q.kind==='lift')&&q.node===t.node)).map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
     </svg>
     <Button data-map-control type="button" size="icon-sm" variant={orbit?'default':'outline'} aria-pressed={orbit}
       aria-label="拖动旋转地图" title="拖动旋转，也可用鼠标右键拖动"
       className="absolute right-2 bottom-2 z-10 bg-background/90 text-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={()=>setOrbit(x=>!x)}><Orbit/></Button>
     {pins.map(({q,at:[x,y]})=>{
-      const icon=q.kind==='exit'?exitIcon(q):q.kind==='portal'?PORTAL_ICON:undefined
+      const icon=pinImage(q)
       const Icon=iconFor(q), card=q.key||q.kind==='card', active=marked.has(q.id)||p.spawn===q.id||p.focus===q.node
+      if(compact&&gpu)return null
       if(compact&&!icon)return <span key={q.id} title={q.label} style={{left:x,top:y}}
         className="pointer-events-none absolute grid size-4 -translate-x-1/2 -translate-y-1/2 place-items-center rounded border border-border bg-background text-foreground"><Icon className="size-3"/></span>
       if(compact)return <img key={q.id} alt={q.label} title={q.label} src={icon} className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 object-contain" style={{left:x,top:y}}/>
       return <Button key={q.id} type="button" size="icon-xs" variant={active?'default':'outline'}
         aria-label={q.label+(q.key?' · 卡房':'')} aria-pressed={q.kind==='room'&&p.selecting||q.kind==='spawn'&&p.spawn!==undefined?marked.has(q.id)||p.spawn===q.id:undefined}
-        data-map-marker={q.key?'key-room':q.kind} title={q.label+(q.key?' · 卡房':'')} className="absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-md shadow-none transition-none hover:z-10 focus-visible:z-10"
+        data-surface-anchor={gpu?'true':undefined} data-map-marker={q.key?'key-room':q.kind} title={q.label+(q.key?' · 卡房':'')} className={'absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-md shadow-none transition-none hover:z-10 focus-visible:z-10 '+(gpu?'!border-transparent !bg-transparent':'')}
         style={{left:x,top:y}} onClick={()=>p.onPoint?.(q)}>
-        {q.kind==='spawn'?<span className="text-xs font-semibold tabular-nums">{q.label.match(/\d+$/)?.[0]??'•'}</span>:card?<img alt="" src={KEY_ICON} className="size-5"/>:icon?<img alt="" src={icon} className="size-5"/>:<Icon className="size-3.5"/>}
+        <span className={gpu?'contents [&>*]:opacity-0':'contents'}>{q.kind==='spawn'?<span className="text-xs font-semibold tabular-nums">{q.label.match(/\d+$/)?.[0]??'•'}</span>:card?<img alt="" src={KEY_ICON} className="size-5"/>:icon?<img alt="" src={icon} className="size-5"/>:<Icon className="size-3.5"/>}</span>
         {p.names&&<span className="pointer-events-none absolute top-6 left-1/2 -translate-x-1/2 rounded bg-background px-1 text-[10px] leading-4 text-foreground">{q.label}</span>}
       </Button>
     })}
