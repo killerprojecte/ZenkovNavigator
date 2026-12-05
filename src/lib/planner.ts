@@ -47,35 +47,152 @@ export function topology(map:MapData,c:Config):Topology {
   const portalNodes=new Set(map.points.filter(p=>p.kind==='portal'&&graph[p.node].some(e=>e.mode==='finalLift')).map(p=>p.node))
   return {graph,points,bits,walkDeck,portalNodes}
 }
-export function shortest(map:MapData,t:Topology,origin:number,power:number,goals:Set<number>,options:SearchOptions):Search|null{
+function* searchGoals(map:MapData,t:Topology,origin:number,power:number,goals:Set<number>,options:SearchOptions,estimateOnly=false):Generator<[number,Search]>{
+  if(!goals.size)return
+  const pending=new Set(goals)
   const n=map.nodes.length, states=n*8, times=new Float64Array(states).fill(Infinity), switches=new Int32Array(states).fill(2**30)
   const deck=t.walkDeck[origin],samePortal=[...t.portalNodes].some(p=>t.walkDeck[p]===deck)
   const priorities=new Int32Array(states).fill(2**30)
-  const parents=new Int32Array(states).fill(-1), links:(Edge|undefined)[]=new Array(states),heap=new Heap()
+  const parents=estimateOnly?undefined:new Int32Array(states).fill(-1)
+  const links=estimateOnly?undefined:new Array<Edge|undefined>(states),heap=new Heap()
   const seed=(power|t.bits[origin])*n+origin
   times[seed]=0; switches[seed]=0;priorities[seed]=0;heap.push([seed,0,0,0])
   while(heap.rows.length){
     const [id,elapsed,hops,priority]=heap.pop(), current=id%n, flags=Math.floor(id/n)
     if(elapsed!==times[id]||hops!==switches[id]||priority!==priorities[id])continue
-    if(goals.has(current)&&!( (options.force??0)&~flags )){
+    if(pending.has(current)&&!((options.force??0)&~flags)){
       const legs:Edge[]=[]
-      for(let key=id;parents[key]>=0;key=parents[key])legs.push(links[key]!)
-      return {legs:legs.reverse(),seconds:elapsed,power:flags,otherDeckEntries:priority}
+      if(parents&&links)for(let key=id;parents[key]>=0;key=parents[key])legs.push(links[key]!)
+      pending.delete(current)
+      yield [current,{legs:legs.reverse(),seconds:elapsed,power:flags,otherDeckEntries:priority}]
+      if(!pending.size)return
     }
     for(const edge of t.graph[current]){
       const f=map.nodes[edge.to][0]
       if(f<options.floorMin||f>options.floorMax||((edge.requires??0)&~flags)||options.transit===false&&edge.mode!=='walk')continue
-      const nextFlags=flags|t.bits[edge.to],next=nextFlags*n+edge.to,nextTime=elapsed+edge.sec+(edge.reference?REFERENCE_PENALTY:0),nextHops=hops+Number(edge.mode!=='walk')
+      const next=(flags|t.bits[edge.to])*n+edge.to,nextTime=elapsed+edge.sec+(edge.reference?REFERENCE_PENALTY:0),nextHops=hops+Number(edge.mode!=='walk')
       // When already on a deck with a walkable entrance, don't take an
       // ordinary lift just to board an entrance on another deck. Returning
       // from the hall through a different entrance remains a free shortcut.
       const nextPriority=priority+Number(samePortal&&edge.mode==='finalLift'&&t.portalNodes.has(current)&&t.walkDeck[current]!==deck)
       if(nextPriority>priorities[next]||nextPriority===priorities[next]&&(nextTime>times[next]||nextTime===times[next]&&nextHops>=switches[next]))continue
-      times[next]=nextTime;switches[next]=nextHops;priorities[next]=nextPriority;parents[next]=id;links[next]=edge;heap.push([next,nextTime,nextHops,nextPriority])
+      times[next]=nextTime;switches[next]=nextHops;priorities[next]=nextPriority;if(parents&&links){parents[next]=id;links[next]=edge}heap.push([next,nextTime,nextHops,nextPriority])
     }
   }
-  return null
 }
+export function shortest(map:MapData,t:Topology,origin:number,power:number,goals:Set<number>,options:SearchOptions):Search|null{
+  return searchGoals(map,t,origin,power,goals,options).next().value?.[1]??null
+}
+
+type Stop={node:number,rooms:Point[]}
+type Tour={stops:Stop[],paths:Search[],finish?:Search}
+type Score={deck:number,seconds:number,repeat:number}
+const better=(a:Score,b:Score)=>a.deck!==b.deck?a.deck<b.deck:
+  Math.abs(a.seconds-b.seconds)>1e-7?a.seconds<b.seconds:a.repeat<b.repeat-1e-7
+function scoreTour(tour:Tour):Score{
+  const score:Score={deck:0,seconds:0,repeat:0}, walked=new Set<string>()
+  for(const path of tour.finish?[...tour.paths,tour.finish]:tour.paths){
+    score.deck+=path.otherDeckEntries;score.seconds+=path.seconds
+    for(const leg of path.legs)if(leg.mode==='walk'){
+      const key=leg.from<leg.to?leg.from+':'+leg.to:leg.to+':'+leg.from
+      if(walked.has(key))score.repeat+=leg.sec
+      walked.add(key)
+    }
+  }
+  return score
+}
+
+// The nearest-room tour gives a feasible fallback. Improve the entire floor tour
+// against its departure point, not just the next room. Costs are directed: a
+// cheap rail, one-way lift or power-gated portal cannot be treated as Euclidean.
+function improveTour(map:MapData,t:Topology,at:number,power:number,floor:Floor,seed:Tour,exitNodes:Set<number>,force:number):Tour{
+  const n=seed.stops.length
+  if(n<2)return seed
+  const terminal=!!seed.finish
+  // When more floors remain, keep the departure position/power state of the
+  // original floor tour. A terminal floor instead uses the real extraction.
+  const movable=terminal?n:n-1
+  if(movable<2)return seed
+  const origins=[at,...seed.stops.map(stop=>stop.node)]
+  const destinations=new Set([...origins.slice(1),...(terminal?exitNodes:[])])
+  const options=(origin:number):SearchOptions=>({floorMin:map.nodes[origin][0],floorMax:floor})
+  // Build one directed cost row per stop. These estimates share the seed
+  // tour's unlocked switches; replay uses the actual switch state instead.
+  const matrixPower=seed.paths.reduce((bits,path)=>bits|path.power,power)
+  const matrix=origins.map(origin=>new Map(searchGoals(map,t,origin,matrixPower,destinations,options(origin),true)))
+  const endCosts=terminal?matrix.map(row=>{
+    let best:Search|undefined
+    for(const node of exitNodes){
+      const path=row.get(node)
+      if(path&&(!best||path.otherDeckEntries<best.otherDeckEntries||
+        path.otherDeckEntries===best.otherDeckEntries&&path.seconds<best.seconds))best=path
+    }
+    return best
+  }):[]
+  const memo=new Map<string,Search|null>()
+  const pathTo=(from:number,flags:number,to:number)=>{
+    const key=from+':'+flags+':'+to
+    if(!memo.has(key))memo.set(key,shortest(map,t,origins[from],flags,to<0?exitNodes:new Set([origins[to]]),
+      {...options(origins[from]),force:to<0?force:undefined}))
+    return memo.get(key)
+  }
+  let flags=power
+  for(let i=0;i<n;i++){
+    const path=seed.paths[i]
+    memo.set(i+':'+flags+':'+(i+1),path)
+    flags=path.power
+  }
+  if(seed.finish)memo.set(n+':'+flags+':-1',seed.finish)
+  const estimate=(order:number[]):Score|undefined=>{
+    let from=0,deck=0,seconds=0
+    for(const to of order){
+      const path=matrix[from].get(origins[to])
+      if(!path)return
+      deck+=path.otherDeckEntries;seconds+=path.seconds;from=to
+    }
+    if(terminal){
+      const end=endCosts[from]
+      if(!end)return
+      deck+=end.otherDeckEntries;seconds+=end.seconds
+    }
+    return {deck,seconds,repeat:0}
+  }
+  const replay=(order:number[]):Tour|undefined=>{
+    let from=0,flags=power
+    const paths:Search[]=[]
+    for(const to of order){
+      const path=pathTo(from,flags,to)
+      if(!path)return
+      paths.push(path);from=to;flags=path.power
+    }
+    const last=terminal?pathTo(from,flags,-1)??undefined:undefined
+    if(terminal&&!last||!terminal&&flags!==seed.paths.at(-1)?.power)return
+    return {stops:order.map(i=>seed.stops[i-1]),paths,finish:last}
+  }
+  let order=seed.stops.map((_,i)=>i+1), estimateScore=estimate(order)
+  let best=seed, bestScore=scoreTour(seed)
+  for(let pass=0;pass<6;pass++){
+    let change=order, bestEstimate=estimateScore
+    const consider=(candidate:number[])=>{
+      const cost=estimate(candidate)
+      if(cost&&(!bestEstimate||better(cost,bestEstimate))){change=candidate;bestEstimate=cost}
+    }
+    for(let i=0;i<movable;i++)for(let j=i+1;j<movable;j++){
+      consider([...order.slice(0,i),...order.slice(i,j+1).reverse(),...order.slice(j+1)])
+      consider([...order.slice(0,i),...order.slice(i+1,j+1),order[i],...order.slice(j+1)])
+      if(j>i+1)consider([...order.slice(0,i),order[j],...order.slice(i,j),...order.slice(j+1)])
+    }
+    if(change===order)break
+    order=change;estimateScore=bestEstimate
+    const candidate=replay(change)
+    if(candidate){
+      const score=scoreTour(candidate)
+      if(better(score,bestScore)){best=candidate;bestScore=score}
+    }
+  }
+  return best
+}
+
 export function routeTargets(map:MapData,c:Config){
   const chosen=new Set(c.selected)
   return map.points.filter(p=>p.kind==='room'&&(p.floor===3?c.top&&(c.topMode==='all'||p.loot===true):c.mode==='all'||chosen.has(p.id)))
@@ -84,7 +201,7 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
   const t=topology(map,c), starting=t.points.get(c.spawn), completed=new Set(visited)
   let at=origin??starting?.node??0;const floor=map.nodes[at][0], maxFloor=c.top?3:2
   const route:Route={legs:[],tasks:[],seconds:0,walking:0,transfers:0,unreachable:[],optimalOrder:false,power:startPower}
-  const append=(s:Search)=>{
+  const append=(s:Search,onNode?:(node:number)=>void)=>{
     for(const leg of s.legs){
       if(leg.mode!=='walk'){
         const f=map.nodes[leg.from][0], dest=map.nodes[leg.to][0]
@@ -99,6 +216,7 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
         route.power|=unlocked
       }
       route.legs.push(leg)
+      onNode?.(leg.to)
     }
     route.seconds+=s.seconds;route.power=s.power;at=s.legs.at(-1)?.to??at
   }
@@ -179,20 +297,39 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
       return route
     }
   }
-  // Nearest reachable objective by actual network time, not straight-line distance.
-  // Process region objectives before leaving that region, without returning to an earlier region.
+  // Build a feasible same-floor tour, then improve the order with its exit
+  // included. Never return to an already completed region.
   for(let raw=floor;raw<=maxFloor;raw++){
     const f=raw as Floor, todo=targets.filter(p=>p.floor===f)
     if(!todo.length)continue
+    const seed:Tour={stops:[],paths:[]}
+    let from=at,flags=route.power
     while(todo.length){
       const candidates=new Set(todo.map(p=>p.node))
-      const got=shortest(map,t,at,route.power,candidates,{floorMin:map.nodes[at][0],floorMax:f})
+      const got=shortest(map,t,from,flags,candidates,{floorMin:map.nodes[from][0],floorMax:f})
       if(!got){route.unreachable.push(...todo);break}
-      append(got)
-      for(let i=todo.length-1;i>=0;i--)if(todo[i].node===at){
-        const p=todo[i];route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',afterLeg:route.legs.length,label:p.label});todo.splice(i,1)
+      from=got.legs.at(-1)?.to??from;flags=got.power
+      const rooms:Point[]=[]
+      for(let i=todo.length-1;i>=0;i--)if(todo[i].node===from){
+        rooms.push(todo[i]);todo.splice(i,1)
       }
+      seed.stops.push({node:from,rooms});seed.paths.push(got)
     }
+    const terminal=exits.length>0&&exits.every(p=>p.floor===f)&&!targets.some(p=>p.floor>f)
+    if(terminal)seed.finish=shortest(map,t,from,flags,finishGoals,{floorMin:map.nodes[from][0],floorMax:f,force:powerRequired})??undefined
+    const tour=improveTour(map,t,at,route.power,f,seed,finishGoals,powerRequired)
+    const remaining=new Map(tour.stops.map(stop=>[stop.node,stop.rooms]))
+    const visitAt=(node:number)=>{
+      const rooms=remaining.get(node)
+      if(!rooms)return
+      for(const p of rooms)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',afterLeg:route.legs.length,label:p.label})
+      remaining.delete(node)
+    }
+    // If a leg already goes through a selected room's target node, visit it
+    // on this pass. The tour is never allowed to skip a room or invent a path.
+    visitAt(at)
+    for(const path of tour.paths)append(path,visitAt)
+    if(tour.finish){endAt(tour.finish);route.optimalOrder=targets.length<=1;return route}
   }
   const active=map.nodes[at][0]
   const got=shortest(map,t,at,route.power,finishGoals,{floorMin:active,floorMax:maxFloor,force:powerRequired})

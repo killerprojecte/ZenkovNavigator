@@ -335,3 +335,32 @@ it('allows only the three agreed extraction anchors and never selects encounters
   ])
   expect(data.points.every(p=>!p.label.startsWith('撤离锚点·奇遇'))).toBe(true)
 })
+
+it('clears the screenshot’s sample card room on the first pass instead of returning from Supply',()=>{
+  const from=data.points.find(p=>p.id==='lab-arrival')!.node
+  const card='Lv2_Prison_Area_05'
+  const rooms=[
+    card,'Lv2_Prison_Area_06','Lv2_Prison_Area_06#2','Lv2_Prison_Area_02#2',
+    'Lv2_ExperimentalArea_02','Lv2_ExperimentalArea_02#2','Lv2_ExperimentalArea_04',
+  ]
+  const plan=planRun(data,{...initial,selected:rooms,exit:'monster'},from)
+  const tasks=plan.tasks.filter(t=>t.kind==='room')
+  expect(tasks.map(t=>t.id).sort()).toEqual([...rooms].sort())
+  expect(tasks[0].id).toBe(card)
+  expect(plan.tasks.findIndex(t=>t.id===card)).toBeLessThan(plan.tasks.findIndex(t=>t.mode==='rail'))
+  expect(plan.tasks.filter(t=>t.label==='乘样本收押区右侧电梯')).toHaveLength(2)
+  expect(plan.legs.some(l=>l.mode==='rail')).toBe(true)
+  expect(plan.unreachable).toHaveLength(0)
+  expect(plan.exit?.id).toBe('173200090:201')
+  expect(plan.legs.every(l=>data.nodes[l.to][0]===2)).toBe(true)
+  const edges=new Set<string>()
+  let repeated=0
+  for(const e of plan.legs)if(e.mode==='walk'){
+    const key=[e.from,e.to].sort((a,b)=>a-b).join(':')
+    if(edges.has(key))repeated+=e.sec*5.2
+    edges.add(key)
+  }
+  // The former nearest-room order walked approximately 135 repeated model units.
+  // The remaining return from the card-room dead end is required.
+  expect(repeated).toBeLessThan(80)
+})

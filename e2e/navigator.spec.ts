@@ -499,3 +499,26 @@ test('lower research passage stays walkable and monster mode ends at Power Cente
   await page.setViewportSize({width:390,height:844})
   await page.screenshot({path:'test-results/lab-ramp-mobile.png',fullPage:true})
 })
+
+test('Laboratory circuit visits the sample card room first and then exits at Power Center',async({page})=>{
+  await page.setViewportSize({width:1440,height:980})
+  await page.goto('/')
+  await page.evaluate(async()=>{
+    const r=await fetch('./data/darkwater.mapdata')
+    const map=await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).json()
+    const origin=map.points.find((p:{id:string})=>p.id==='lab-arrival').node
+    localStorage.setItem('zenkov.run.v2',JSON.stringify({id:'lab-circuit',floor:2,origin,power:1,visited:[],config:{
+      spawn:'spawn:173201202',mode:'selected',top:false,topMode:'loot',exit:'monster',allowReference:true,rails:true,lowerRail:false,topCard:false,
+      selected:['Lv2_Prison_Area_05','Lv2_Prison_Area_06','Lv2_Prison_Area_06#2','Lv2_Prison_Area_02#2',
+        'Lv2_ExperimentalArea_02','Lv2_ExperimentalArea_02#2','Lv2_ExperimentalArea_04'],
+    }}))
+  })
+  await page.reload()
+  await expect(page.getByRole('button',{name:'2 样本收押区 · 5 区'})).toBeVisible()
+  await expect(page.getByRole('button',{name:/^\d+ 撤离锚点·供电中心$/})).toBeVisible()
+  await expect(page.getByTestId('tactical-map')).toHaveAttribute('data-model','3d')
+  await page.screenshot({path:'test-results/lab-circuit-desktop.png',fullPage:true})
+  await page.setViewportSize({width:390,height:844})
+  await expect(page.getByRole('button',{name:'2 样本收押区 · 5 区'})).toBeVisible()
+  await page.screenshot({path:'test-results/lab-circuit-mobile.png',fullPage:true})
+})
