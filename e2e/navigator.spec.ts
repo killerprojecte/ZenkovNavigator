@@ -522,3 +522,32 @@ test('Laboratory circuit visits the sample card room first and then exits at Pow
   await expect(page.getByRole('button',{name:'2 样本收押区 · 5 区'})).toBeVisible()
   await page.screenshot({path:'test-results/lab-circuit-mobile.png',fullPage:true})
 })
+
+test('Laboratory upper objectives finish before the four-room lift descent and walk to extraction',async({page})=>{
+  await page.setViewportSize({width:1440,height:980})
+  await page.goto('/')
+  await page.evaluate(async()=>{
+    const r=await fetch('./data/darkwater.mapdata')
+    const map=await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).json()
+    const origin=map.points.find((p:{id:string})=>p.id==='lab-arrival').node
+    localStorage.setItem('zenkov.run.v2',JSON.stringify({id:'research-descent',floor:2,origin,power:1,visited:[],config:{
+      spawn:'spawn:173201202',mode:'selected',top:false,topMode:'loot',exit:'monster',allowReference:true,rails:true,lowerRail:false,topCard:false,
+      selected:['Lv2_ExperimentalArea_06','Lv2_ExperimentalArea_06#2','Lv2_ExperimentalArea_06#7','Lv2_ExperimentalArea_06#8',
+        'Lv2_ExperimentalArea_04','Lv2_Prison_Area_06#2','Lv2_Prison_Area_02#2'],
+    }}))
+  })
+  await page.reload()
+  const exit=page.getByRole('button',{name:/^\d+ 撤离锚点·供电中心$/})
+  await expect(exit).toBeVisible()
+  const labels=await page.getByRole('list').filter({has:exit}).getByRole('button').allTextContents()
+  const down=labels.findIndex(l=>l.includes('乘研究区电梯下到四房区'))
+  const firstBottom=labels.findIndex(l=>l.includes('研究区 · 6 区'))
+  expect(down).toBeGreaterThan(labels.findIndex(l=>l.includes('研究区 · 4 区')))
+  expect(firstBottom).toBeGreaterThan(down)
+  expect(labels.slice(down+1).some(l=>/电梯|空轨|梯厅/.test(l))).toBe(false)
+  await expect(page.getByTestId('tactical-map')).toHaveAttribute('data-model','3d')
+  await page.screenshot({path:'test-results/research-descent-desktop.png',fullPage:true})
+  await page.setViewportSize({width:390,height:844})
+  await expect(exit).toBeVisible()
+  await page.screenshot({path:'test-results/research-descent-mobile.png',fullPage:true})
+})

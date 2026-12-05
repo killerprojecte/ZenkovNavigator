@@ -364,3 +364,43 @@ it('clears the screenshot’s sample card room on the first pass instead of retu
   // The remaining return from the card-room dead end is required.
   expect(repeated).toBeLessThan(80)
 })
+
+describe('Power Center extraction through the research four-room descent',()=>{
+  const node=(id:string)=>data.points.find(p=>p.id===id)!.node
+  const bottom=['Lv2_ExperimentalArea_06','Lv2_ExperimentalArea_06#2','Lv2_ExperimentalArea_06#7','Lv2_ExperimentalArea_06#8']
+  const upper=['Lv2_ExperimentalArea_04','Lv2_Prison_Area_06#2']
+  const supply='Lv2_Prison_Area_02#2'
+  const config={...initial,exit:'monster' as const,selected:[...bottom,...upper,supply]}
+  const usesOutgoingRamp=(route:ReturnType<typeof planRun>['legs'])=>route.some(l=>{
+    const a=data.nodes[l.from],b=data.nodes[l.to]
+    return l.mode==='walk'&&a[0]===2&&a[1]===-59.2&&b[1]===-57.6&&[60.8,62.4].includes(a[3])&&a[3]===b[3]
+  })
+  it.each([true,false])('finishes upper objectives before the final descent (from Energy: %s)',fromEnergy=>{
+    const route=planRun(data,config,fromEnergy?undefined:node('lab-arrival'),fromEnergy?0:1)
+    const down=route.tasks.find(t=>t.label==='乘研究区电梯下到四房区')!
+    expect(down).toBeDefined()
+    const i=down.afterLeg!
+    expect(route.legs[i]).toMatchObject({from:node('research-lift-upper'),to:node('research-lift-lower'),mode:'lift'})
+    expect(route.tasks.filter(t=>t.kind==='room').map(t=>t.id).sort()).toEqual([...config.selected].sort())
+    expect(route.tasks.filter(t=>upper.includes(t.id)).every(t=>t.afterLeg!<=i)).toBe(true)
+    expect(route.tasks.filter(t=>bottom.includes(t.id)||t.id===supply).every(t=>t.afterLeg!>i)).toBe(true)
+    expect(route.tasks.some(t=>t.label==='乘四房区电梯返回研究区')).toBe(false)
+    expect(route.legs.slice(i+1).every(l=>l.mode==='walk')).toBe(true)
+    expect(usesOutgoingRamp(route.legs.slice(i+1))).toBe(true)
+    expect(route.exit?.id).toBe('173200090:201')
+    expect(route.unreachable).toHaveLength(0)
+  })
+  it('stays downstairs if the lift is already completed, without reference transfers',()=>{
+    const route=planRun(data,{...config,allowReference:false},node('research-lift-lower'),1,upper)
+    expect(route.tasks.filter(t=>t.kind==='room').map(t=>t.id).sort()).toEqual([...bottom,supply].sort())
+    expect(route.legs.every(l=>l.mode==='walk')).toBe(true)
+    expect(usesOutgoingRamp(route.legs)).toBe(true)
+    expect(route.exit?.id).toBe('173200090:201')
+  })
+  it('keeps the ramp to extraction after the last lower room is checked off',()=>{
+    const route=planRun(data,config,node(bottom[0]),3,config.selected)
+    expect(route.tasks.map(t=>t.id)).toEqual(['173200090:201'])
+    expect(route.legs.every(l=>l.mode==='walk')).toBe(true)
+    expect(usesOutgoingRamp(route.legs)).toBe(true)
+  })
+})

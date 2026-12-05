@@ -4,7 +4,7 @@ const SPEED = 5.2 // Internal routing weight only; not an ETA.
 const REFERENCE_PENALTY = 11 // Prefer a known walking connection over a small guessed shortcut.
 type Edge=RouteLeg&{requires?:number}
 type Search={legs:Edge[],seconds:number,power:number,otherDeckEntries:number}
-type SearchOptions={floorMin:Floor,floorMax:Floor,transit?:boolean,force?:number}
+type SearchOptions={floorMin:Floor,floorMax:Floor,transit?:boolean,force?:number,skip?:ReadonlySet<Edge>}
 type Topology={graph:Edge[][],points:Map<string,Point>,bits:Uint8Array,walkDeck:Int32Array,portalNodes:Set<number>}
 type Entry=[number,number,number,number]
 class Heap {
@@ -69,7 +69,7 @@ function* searchGoals(map:MapData,t:Topology,origin:number,power:number,goals:Se
     }
     for(const edge of t.graph[current]){
       const f=map.nodes[edge.to][0]
-      if(f<options.floorMin||f>options.floorMax||((edge.requires??0)&~flags)||options.transit===false&&edge.mode!=='walk')continue
+      if(f<options.floorMin||f>options.floorMax||((edge.requires??0)&~flags)||options.transit===false&&edge.mode!=='walk'||options.skip?.has(edge))continue
       const next=(flags|t.bits[edge.to])*n+edge.to,nextTime=elapsed+edge.sec+(edge.reference?REFERENCE_PENALTY:0),nextHops=hops+Number(edge.mode!=='walk')
       // When already on a deck with a walkable entrance, don't take an
       // ordinary lift just to board an entrance on another deck. Returning
@@ -105,7 +105,7 @@ function scoreTour(tour:Tour):Score{
 // The nearest-room tour gives a feasible fallback. Improve the entire floor tour
 // against its departure point, not just the next room. Costs are directed: a
 // cheap rail, one-way lift or power-gated portal cannot be treated as Euclidean.
-function improveTour(map:MapData,t:Topology,at:number,power:number,floor:Floor,seed:Tour,exitNodes:Set<number>,force:number):Tour{
+function improveTour(map:MapData,t:Topology,at:number,power:number,floor:Floor,seed:Tour,exitNodes:Set<number>,force:number,filters:Pick<SearchOptions,'transit'|'skip'>={}):Tour{
   const n=seed.stops.length
   if(n<2)return seed
   const terminal=!!seed.finish
@@ -115,7 +115,7 @@ function improveTour(map:MapData,t:Topology,at:number,power:number,floor:Floor,s
   if(movable<2)return seed
   const origins=[at,...seed.stops.map(stop=>stop.node)]
   const destinations=new Set([...origins.slice(1),...(terminal?exitNodes:[])])
-  const options=(origin:number):SearchOptions=>({floorMin:map.nodes[origin][0],floorMax:floor})
+  const options=(origin:number):SearchOptions=>({floorMin:map.nodes[origin][0],floorMax:floor,...filters})
   // Build one directed cost row per stop. These estimates share the seed
   // tour's unlocked switches; replay uses the actual switch state instead.
   const matrixPower=seed.paths.reduce((bits,path)=>bits|path.power,power)
@@ -193,6 +193,71 @@ function improveTour(map:MapData,t:Topology,at:number,power:number,floor:Floor,s
   return best
 }
 
+function buildTour(map:MapData,t:Topology,at:number,power:number,floor:Floor,rooms:Point[],finishNodes:Set<number>,force:number,filters:Pick<SearchOptions,'transit'|'skip'>={}){
+  const todo=[...rooms],seed:Tour={stops:[],paths:[]}
+  let from=at,flags=power
+  const options=():SearchOptions=>({floorMin:map.nodes[from][0],floorMax:floor,...filters})
+  while(todo.length){
+    const got=shortest(map,t,from,flags,new Set(todo.map(p=>p.node)),options())
+    if(!got)break
+    from=got.legs.at(-1)?.to??from;flags=got.power
+    const there:Point[]=[]
+    for(let i=todo.length-1;i>=0;i--)if(todo[i].node===from){
+      there.push(todo[i]);todo.splice(i,1)
+    }
+    seed.stops.push({node:from,rooms:there});seed.paths.push(got)
+  }
+  seed.finish=shortest(map,t,from,flags,finishNodes,{...options(),force})??undefined
+  return {seed,todo}
+}
+
+const researchBottom=(id:string)=>/^Lv2_ExperimentalArea_06(?:#\d+)?$/.test(id)
+const supplyBottom=(id:string)=>/^Lv2_Prison_Area_0[23](?:#\d+)?$/.test(id)
+const inResearchBottom=(map:MapData,node:number)=>map.points.some(p=>
+  researchBottom(p.id)&&(p.node===node||map.roomCells?.[p.id]?.includes(node)))
+
+// For Power Center extraction, the verified research elevator is the inbound
+// doorway to the four lower rooms; the confirmed ramp is the outbound footpath.
+// Keep the bottom targets out of the upper tour, and never add a return lift.
+function researchFinish(map:MapData,t:Topology,rooms:Point[],at:number,power:number,exits:Set<number>,force:number,researchVisited:boolean){
+  const upper=t.points.get('research-lift-upper')?.node, lower=t.points.get('research-lift-lower')?.node
+  if(upper===undefined||lower===undefined)return
+  const down=t.graph[upper].find(e=>e.to===lower&&e.mode==='lift')
+  const up=t.graph[lower].find(e=>e.to===upper&&e.mode==='lift')
+  const deck=t.walkDeck[lower]
+  if(!down||!up||![...exits].some(n=>t.walkDeck[n]===deck))return
+  const after=rooms.filter(p=>t.walkDeck[p.node]===deck&&(researchBottom(p.id)||supplyBottom(p.id)))
+  const before=rooms.filter(p=>!after.includes(p))
+  const elevated=before.some(p=>t.walkDeck[p.node]!==deck)
+  const alreadyBelow=t.walkDeck[at]===deck&&(at===lower||researchVisited||inResearchBottom(map,at))
+  const options={transit:false} as const
+  if(alreadyBelow&&!elevated){
+    const {seed,todo}=buildTour(map,t,at,power,2,rooms,exits,force,options)
+    if(!todo.length&&seed.finish)return {before:undefined,down:undefined,after:improveTour(map,t,at,power,2,seed,exits,force,options)}
+    return
+  }
+  if(!after.some(p=>researchBottom(p.id)))return
+  // For lower-only exploration from the laboratory entrance, the ramp remains
+  // the direct route. Don't send the player upstairs just for this descent.
+  if(!elevated&&t.walkDeck[at]===deck)return
+  if(map.nodes[at][0]===1&&!elevated)return
+  const upperGoal=new Set([upper])
+  const filters={skip:new Set([down,up])}
+  const prefix=buildTour(map,t,at,power,2,before,upperGoal,force,filters)
+  if(prefix.todo.length||!prefix.seed.finish)return
+  const first=improveTour(map,t,at,power,2,prefix.seed,upperGoal,force,filters)
+  const flags=first.finish!.power
+  if((down.requires??0)&~flags)return
+  const lowerPower=flags|t.bits[lower]
+  const suffix=buildTour(map,t,lower,lowerPower,2,after,exits,force,options)
+  if(suffix.todo.length||!suffix.seed.finish)return
+  return {
+    before:first,
+    down:{legs:[down],seconds:down.sec+(down.reference?REFERENCE_PENALTY:0),power:lowerPower,otherDeckEntries:0},
+    after:improveTour(map,t,lower,lowerPower,2,suffix.seed,exits,force,options),
+  }
+}
+
 export function routeTargets(map:MapData,c:Config){
   const chosen=new Set(c.selected)
   return map.points.filter(p=>p.kind==='room'&&(p.floor===3?c.top&&(c.topMode==='all'||p.loot===true):c.mode==='all'||chosen.has(p.id)))
@@ -256,10 +321,31 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
     append(s);route.exit=exits.find(p=>p.node===at)
     if(route.exit)route.tasks.push({id:route.exit.id,node:at,floor:route.exit.floor,kind:'exit',afterLeg:route.legs.length,label:route.exit.label,detail:objective==='final'?'单向裂隙：进入即离开本地图，不能借此返回':undefined})
   }
+  const appendRooms=(tour:Tour)=>{
+    const remaining=new Map(tour.stops.map(stop=>[stop.node,stop.rooms]))
+    const visitAt=(node:number)=>{
+      const rooms=remaining.get(node)
+      if(!rooms)return
+      for(const p of rooms)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',afterLeg:route.legs.length,label:p.label})
+      remaining.delete(node)
+    }
+    // A room belongs to this phase only: walking by another phase's room
+    // does not prematurely mark it as visited.
+    visitAt(at)
+    for(const path of tour.paths)append(path,visitAt)
+  }
+  const researchLower=t.points.get('research-lift-lower')?.node
+  const researchVisited=visited.some(researchBottom)
+  const alreadyBelow=researchLower!==undefined&&floor===2&&t.walkDeck[at]===t.walkDeck[researchLower]&&
+    (at===researchLower||researchVisited||inResearchBottom(map,at))
+  const preferResearch=objective==='monster'&&finishGoals.size>0&&researchLower!==undefined&&
+    (alreadyBelow||targets.some(p=>p.floor===2&&researchBottom(p.id))&&
+      (floor===2&&t.walkDeck[at]!==t.walkDeck[researchLower]||
+        targets.some(p=>p.floor===2&&t.walkDeck[p.node]!==t.walkDeck[researchLower])))
   // For small waypoint sets, optimize the destination too rather than first
   // visiting the nearest room and discovering an expensive last leg. The bitset
   // state includes switch progress; an unpowered entry cannot become a shortcut.
-  if(targets.length>0 && targets.length<=5 && finishGoals.size){
+  if(!preferResearch && targets.length>0 && targets.length<=5 && finishGoals.size){
     type Order={steps:{goal:Point,path:Search}[],finish:Search,seconds:number,otherDeckEntries:number}
     const full=(1<<targets.length)-1, routes=new Map<string,Search|null>(), memo=new Map<string,Order|null>()
     const go=(from:number,flags:number,goal:number,required:number)=>{
@@ -300,35 +386,27 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
   // Build a feasible same-floor tour, then improve the order with its exit
   // included. Never return to an already completed region.
   for(let raw=floor;raw<=maxFloor;raw++){
-    const f=raw as Floor, todo=targets.filter(p=>p.floor===f)
-    if(!todo.length)continue
-    const seed:Tour={stops:[],paths:[]}
-    let from=at,flags=route.power
-    while(todo.length){
-      const candidates=new Set(todo.map(p=>p.node))
-      const got=shortest(map,t,from,flags,candidates,{floorMin:map.nodes[from][0],floorMax:f})
-      if(!got){route.unreachable.push(...todo);break}
-      from=got.legs.at(-1)?.to??from;flags=got.power
-      const rooms:Point[]=[]
-      for(let i=todo.length-1;i>=0;i--)if(todo[i].node===from){
-        rooms.push(todo[i]);todo.splice(i,1)
+    const f=raw as Floor, rooms=targets.filter(p=>p.floor===f)
+    if(f===2&&preferResearch){
+      const preferred=researchFinish(map,t,rooms,at,route.power,finishGoals,powerRequired,researchVisited)
+      if(preferred){
+        if(preferred.before&&preferred.down){
+          appendRooms(preferred.before)
+          append(preferred.before.finish!)
+          append(preferred.down)
+        }
+        appendRooms(preferred.after)
+        endAt(preferred.after.finish!)
+        return route
       }
-      seed.stops.push({node:from,rooms});seed.paths.push(got)
     }
+    if(!rooms.length)continue
     const terminal=exits.length>0&&exits.every(p=>p.floor===f)&&!targets.some(p=>p.floor>f)
-    if(terminal)seed.finish=shortest(map,t,from,flags,finishGoals,{floorMin:map.nodes[from][0],floorMax:f,force:powerRequired})??undefined
-    const tour=improveTour(map,t,at,route.power,f,seed,finishGoals,powerRequired)
-    const remaining=new Map(tour.stops.map(stop=>[stop.node,stop.rooms]))
-    const visitAt=(node:number)=>{
-      const rooms=remaining.get(node)
-      if(!rooms)return
-      for(const p of rooms)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',afterLeg:route.legs.length,label:p.label})
-      remaining.delete(node)
-    }
-    // If a leg already goes through a selected room's target node, visit it
-    // on this pass. The tour is never allowed to skip a room or invent a path.
-    visitAt(at)
-    for(const path of tour.paths)append(path,visitAt)
+    const goals=terminal?finishGoals:new Set<number>()
+    const {seed,todo}=buildTour(map,t,at,route.power,f,rooms,goals,powerRequired)
+    route.unreachable.push(...todo)
+    const tour=improveTour(map,t,at,route.power,f,seed,goals,powerRequired)
+    appendRooms(tour)
     if(tour.finish){endAt(tour.finish);route.optimalOrder=targets.length<=1;return route}
   }
   const active=map.nodes[at][0]
