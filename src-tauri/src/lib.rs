@@ -14,8 +14,8 @@ fn open_overlay(app: AppHandle) -> Result<(), String> {
         WebviewUrl::App("index.html?overlay=1".into()),
     )
     .title("Zenkov · 路线小窗")
-    .inner_size(380.0, 355.0)
-    .min_inner_size(305.0, 190.0)
+    .inner_size(410.0, 410.0)
+    .min_inner_size(330.0, 300.0)
     .always_on_top(true)
     .decorations(false)
     .build()

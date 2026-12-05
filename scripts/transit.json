@@ -73,6 +73,42 @@
       470.5,
       120.73,
       "rail"
+    ],
+    [
+      "manor-garden-front",
+      "庄园花园正面刷卡门",
+      3,
+      14.4,
+      1131.7733,
+      35.2,
+      "card"
+    ],
+    [
+      "manor-garden-inside",
+      "庄园花园正门内侧",
+      3,
+      19.2,
+      1131.7733,
+      35.2,
+      "transit"
+    ],
+    [
+      "manor-server-lift",
+      "主机区下行电梯（上段）",
+      3,
+      -6.4,
+      1137.8467,
+      -49.6,
+      "lift"
+    ],
+    [
+      "manor-server-landing",
+      "主机区电梯下层落点",
+      3,
+      8,
+      1112.7133,
+      -52.8,
+      "lift"
     ]
   ],
   "links": [
@@ -157,16 +193,6 @@
       true
     ],
     [
-      "Lv3_BossRoom",
-      "Lv3_MemoryCenter",
-      "lift",
-      7,
-      0,
-      "首领区 → 记忆中心",
-      true,
-      true
-    ],
-    [
       "rail01-a",
       "rail01-b",
       "rail",
@@ -215,6 +241,82 @@
       "样本收押区 → 研究区层间连接",
       true,
       true
+    ],
+    [
+      "manor-garden-front",
+      "manor-garden-inside",
+      "gate",
+      1,
+      0,
+      "从正面刷卡进入庄园花园",
+      false,
+      false
+    ],
+    [
+      "manor-garden-inside",
+      "manor-garden-front",
+      "gate",
+      1,
+      0,
+      "由正门离开庄园花园",
+      false,
+      false
+    ],
+    [
+      "manor-server-lift",
+      "manor-server-landing",
+      "lift",
+      7,
+      0,
+      "乘电梯下到主机区凸台",
+      false,
+      true
+    ],
+    [
+      "manor-server-landing",
+      "manor-server-lift",
+      "lift",
+      7,
+      0,
+      "乘电梯返回庄园上段（待核对）",
+      false,
+      true
     ]
+  ],
+  "walkCuts": [
+    {
+      "id": "manor-garden-side-wall",
+      "floor": 3,
+      "height": [
+        1694,
+        1701
+      ],
+      "line": [
+        [
+          -17.6,
+          26.4
+        ],
+        [
+          -17.6,
+          34.4
+        ]
+      ]
+    }
+  ],
+  "walkAccess": [
+    {
+      "id": "manor-office-bookcase",
+      "floor": 3,
+      "height": [
+        1702.5,
+        1705.2
+      ],
+      "bounds": [
+        -21,
+        -4.8,
+        -52,
+        -22
+      ]
+    }
   ]
 }

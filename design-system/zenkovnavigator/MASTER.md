@@ -1,5 +1,6 @@
 # Design System Master File
 
+> Shipped UI: [Neutral map-first implementation](IMPLEMENTATION.md) overrides this generated concept.
 > **LOGIC:** When building a specific page, first check `design-system/pages/[page-name].md`.
 > If that file exists, its rules **override** this Master file.
 > If not, strictly follow the rules below.

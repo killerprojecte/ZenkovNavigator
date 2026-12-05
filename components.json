@@ -4,6 +4,6 @@
   "rsc":false,
   "tsx":true,
   "tailwind":{"config":"","css":"src/style.css","baseColor":"neutral","cssVariables":true,"prefix":""},
-  "aliases":{"components":"@/components","utils":"@/components/ui/controls","ui":"@/components/ui","lib":"@/lib"},
+  "aliases":{"components":"@/components","utils":"@/lib/utils","ui":"@/components/ui","lib":"@/lib"},
   "iconLibrary":"lucide"
 }

@@ -10,6 +10,20 @@ from itertools import product
 src, output = map(Path, sys.argv[1:3])
 read=lambda n:json.loads((src/n).read_text())
 STEP=1.6
+transit=json.loads(Path(__file__).with_name("transit.json").read_text())
+
+def crosses(a,b,line):
+    # User-confirmed blocked crossings. Include a node touching the barrier
+    # so that a grid vertex on the line cannot bridge it in two hops.
+    c,d=line
+    def side(p,q,r):return (q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0])
+    a,b=(a[1],a[3]),(b[1],b[3])
+    if any(max(p[k],q[k])<min(u[k],v[k]) for k in (0,1) for p,q,u,v in [(a,b,c,d),(c,d,a,b)]):return False
+    return side(a,b,c)*side(a,b,d)<=0 and side(c,d,a)*side(c,d,b)<=0
+def blocked(i,j):
+    a,b=nodes[i],nodes[j]
+    return any(a[0]==cut['floor'] and all(cut['height'][0]<=n[2]<=cut['height'][1] for n in (a,b)) and crosses(a,b,cut['line']) for cut in transit.get('walkCuts',[]))
+
 nodes, lookup, edges = [], {}, []
 def add(f,x,y,z):
     i=len(nodes); nodes.append([f, round(x,2), round(y,2), round(z,2)]); return i
@@ -50,8 +64,8 @@ def viable(i,j):
 for (f,x,z), ids in lookup.items():
     for dx,dz in [(1,0),(0,1),(1,1),(1,-1)]:
         for i,j in product(ids,lookup.get((f,x+dx,z+dz),[])):
-            if not viable(i,j):continue
-            if dx and dz and any(not any(viable(i,k) and viable(j,k) for k in lookup.get(side,[])) for side in [(f,x+dx,z),(f,x,z+dz)]):continue
+            if not viable(i,j) or blocked(i,j):continue
+            if dx and dz and any(not any(viable(i,k) and viable(j,k) and not blocked(i,k) and not blocked(j,k) for k in lookup.get(side,[])) for side in [(f,x+dx,z),(f,x,z+dz)]):continue
             edges.append((i,j));parent[root(j)]=root(i)
 sizes=collections.Counter(root(i) for i in range(len(nodes)))
 nav={i:[] for i in (1,2,3)}
@@ -111,7 +125,6 @@ for r in rooms:
     # Store every footprint/sub-height, not the source POIs or 3D meshes.
     areas.append(dict(id=r['id'],floor=f,shapes=[prism(s) for s in r['shapes']],
                       holes=[prism(s) for s in r.get('holes',[])]))
-transit=json.loads(Path(__file__).with_name("transit.json").read_text())
 for id,label,f,x,y,z,kind,*extra in transit['anchors']:
     record(id,label,f,x,y,z,kind,**({'exit':extra[0],'approx':len(extra)==1} if extra else {}))
 indexed={r['id']:r for r in records}
@@ -120,6 +133,11 @@ for a,b,*_ in transit['links']:
 for rec in records:
     if rec['kind']!='room' or rec['offset']>4:print(rec, 'component',root(rec['node']),sizes[root(rec['node'])])
 print('mesh nodes',len(nodes),'walk links',len(edges),'components',sizes.most_common(24))
-result=dict(version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,areas=areas,links=transit["links"])
+def protected(n,rule):
+    f,x,y,z=n
+    xmin,xmax,zmin,zmax=rule['bounds']; low,high=rule['height']
+    return rule['floor']==f and low<=y<=high and xmin<=x<=xmax and zmin<=z<=zmax
+card_walk=[(i,j) for i,j in edges if any(protected(nodes[i],r)!=protected(nodes[j],r) for r in transit.get('walkAccess',[]))]
+result=dict(cardWalk=card_walk,version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,areas=areas,links=transit["links"])
 payload=(json.dumps(result,ensure_ascii=False,separators=(',',':'))+'\n').encode()
 output.write_bytes(gzip.compress(payload,compresslevel=9,mtime=0) if output.suffix in ('.gz','.mapdata') else payload)

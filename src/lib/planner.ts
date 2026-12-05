@@ -1,6 +1,6 @@
 import { FLOOR_NAMES, powerBit } from './types'
 import type { Config, Exit, Floor, MapData, Point, Route, RouteLeg, Task } from './types'
-const SPEED = 5.2 // Display estimate, not measured in game.
+const SPEED = 5.2 // Internal routing weight only; not an ETA.
 type Edge=RouteLeg&{requires?:number}
 type Search={legs:Edge[],seconds:number,power:number}
 type SearchOptions={floorMin:Floor,floorMax:Floor,transit?:boolean,force?:number}
@@ -15,16 +15,23 @@ class Heap {
 export function topology(map:MapData,c:Config):Topology {
   const graph=map.nodes.map<Edge[]>(()=>[]), points=new Map(map.points.map(p=>[p.id,p])), bits=new Uint8Array(map.nodes.length)
   for(const p of map.points)if(p.kind==='power')bits[p.node] |= powerBit(p.floor)
+  const cardWalk=new Set(map.cardWalk?.map(([a,b])=>a*map.nodes.length+b))
   for(const [a,b] of map.walk){
     const [,,ay]=map.nodes[a]; const [,,by]=map.nodes[b]
     if(map.nodes[a][0]!==map.nodes[b][0])throw new Error('invalid walk floor')
     const sec=Math.hypot(map.nodes[a][1]-map.nodes[b][1],(ay-by)/1.5,map.nodes[a][3]-map.nodes[b][3])/SPEED
-    graph[a].push({from:a,to:b,mode:'walk',sec});graph[b].push({from:b,to:a,mode:'walk',sec})
+    if(cardWalk.has(a*map.nodes.length+b)){
+      if(!c.topCard)continue
+      const label='通过首领办公室门禁'
+      graph[a].push({from:a,to:b,mode:'gate',sec,label});graph[b].push({from:b,to:a,mode:'gate',sec,label})
+    }else{
+      graph[a].push({from:a,to:b,mode:'walk',sec});graph[b].push({from:b,to:a,mode:'walk',sec})
+    }
   }
   for(const [a,b,mode,sec,requires,label,both,reference] of map.links){
     const x=points.get(a),y=points.get(b); if(!x||!y)throw new Error('unresolved transit')
     if(sec<0)throw new Error('negative transit cost')
-    if((reference&&!c.allowReference)||(mode==='rail'&&(!c.rails||a.startsWith('rail02')&&!c.lowerRail))||(x.floor!==y.floor&&y.floor===3&&!c.topCard))continue
+    if((reference&&!c.allowReference)||(mode==='rail'&&(!c.rails||a.startsWith('rail02')&&!c.lowerRail))||(!c.topCard&&(mode==='gate'||x.floor!==y.floor&&y.floor===3)))continue
     graph[x.node].push({from:x.node,to:y.node,mode,sec,requires,label,reference})
     if(both)graph[y.node].push({from:y.node,to:x.node,mode,sec,requires,label,reference})
   }
@@ -60,21 +67,14 @@ export function routeTargets(map:MapData,c:Config){
 export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited:string[]=[]):Route{
   const t=topology(map,c), starting=t.points.get(c.spawn), completed=new Set(visited)
   let at=origin??starting?.node??0;const floor=map.nodes[at][0], maxFloor=c.top?3:2
-  const route:Route={legs:[],tasks:[],seconds:0,walking:0,transfers:0,savedSeconds:0,unreachable:[],optimalOrder:false,power:startPower}
+  const route:Route={legs:[],tasks:[],seconds:0,walking:0,transfers:0,unreachable:[],optimalOrder:false,power:startPower}
   const append=(s:Search)=>{
-    for(let i=0;i+1<s.legs.length;i++){
-      const a=s.legs[i],b=s.legs[i+1]
-      if(a.mode!=='finalLift'||b.mode!=='finalLift'||a.from===b.to)continue
-      const f=map.nodes[a.from][0]
-      const walking=shortest(map,t,a.from,route.power,new Set([b.to]),{floorMin:f,floorMax:f,transit:false})
-      if(walking&&walking.seconds>a.sec+b.sec)route.savedSeconds+=walking.seconds-a.sec-b.sec
-    }
     for(const leg of s.legs){
       if(leg.mode!=='walk'){
         const f=map.nodes[leg.from][0], dest=map.nodes[leg.to][0]
-        route.tasks.push({id:'leg:'+route.legs.length,label:leg.label??'乘坐交通工具',kind:'link',floor:f,node:leg.from,mode:leg.mode,detail:leg.reference?'参考连接：端点尚未实机核对':leg.mode==='finalLift'?'0 秒传送':undefined})
+        route.tasks.push({id:'leg:'+route.legs.length,label:leg.label??'乘坐交通工具',kind:'link',floor:f,node:leg.from,mode:leg.mode,detail:leg.reference?'参考连接：端点尚未实机核对':leg.mode==='finalLift'?'可借梯厅从另一入口离开':undefined})
         if(f!==dest)route.tasks.push({id:'arrive:'+leg.to,label:'到达'+FLOOR_NAMES[dest],kind:'arrive',floor:dest,node:leg.to})
-        route.transfers++
+        if(leg.mode!=='gate')route.transfers++
       } else route.walking+=leg.sec
       const unlocked=t.bits[leg.to]&~route.power
       if(unlocked){
@@ -93,7 +93,10 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
   }
   const objective:Exit=c.top?'top':c.exit
   const exits=map.points.filter(p=>p.kind==='exit'&&p.exit===objective&&p.floor>=floor&&(!p.approx||c.allowReference))
-  const targets=routeTargets(map,c).filter(p=>p.floor>=floor&&!completed.has(p.id))
+  const pending=routeTargets(map,c).filter(p=>p.floor>=floor&&!completed.has(p.id))
+  const locked=(p:Point)=>p.floor===3&&p.key&&!c.topCard
+  route.unreachable.push(...pending.filter(locked))
+  const targets=pending.filter(p=>!locked(p))
   const powerRequired=floor===1?powerBit(1):0
   const finishGoals=new Set(exits.map(p=>p.node))
   const visit=(p:Point,s:Search)=>{

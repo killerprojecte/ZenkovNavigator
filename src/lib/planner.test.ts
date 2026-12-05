@@ -62,7 +62,6 @@ describe('time costs and directional reachability',()=>{
     expect(reverse.legs.every(l=>l.mode==='walk')).toBe(true)
     const noPower=shortest(sample,t,0,0,new Set([3]),{floorMin:2,floorMax:2})!
     expect(noPower.legs.every(l=>l.mode==='walk')).toBe(true)
-    expect(planRun(sample,{...initial,exit:'monster'},0,2).savedSeconds).toBeCloseTo(50/5.2)
   })
   it('chooses rail by elapsed time, not length',()=>{
     const fast:MapData={...sample,links:[...sample.links,["a","b","rail",1.2,0,"快速空轨",false,false]]}
@@ -100,4 +99,36 @@ it('preserves all 56 numbered room footprints, and aligns the supplied Manor ent
   expect(data.nodes[entry.node]).toEqual([3,4.8,1696.97,43.2])
   expect(data.nodes[exit.node]).toEqual([3,-25.6,1705.87,-57.6])
   expect(exit.approx).toBe(false)
+})
+
+describe('Manor geometry corrections',()=>{
+  const point=(id:string)=>data.points.find(p=>p.id===id)!
+  const options={floorMin:3,floorMax:3} as const
+  const config={...initial,top:true,topCard:true}
+  it('cannot take the annotated garden side passage, even with a card',()=>{
+    const t=topology(data,config)
+    const a=data.nodes.findIndex(n=>n[0]===3&&n[1]===-16&&n[3]===30.4)
+    const b=data.nodes.findIndex(n=>n[0]===3&&n[1]===-17.6&&n[3]===30.4)
+    expect(a).toBeGreaterThan(-1)
+    expect(b).toBeGreaterThan(-1)
+    expect(t.graph[a].some(l=>l.to===b)).toBe(false)
+    const toGarden=shortest(data,t,point('manor-arrival').node,0,new Set([point('Lv3_Garden').node]),options)
+    expect(toGarden?.legs.some(l=>l.mode==='gate'&&l.from===point('manor-garden-front').node)).toBe(true)
+    const withoutCard=shortest(data,topology(data,{...config,topCard:false}),point('manor-arrival').node,0,new Set([point('Lv3_Garden').node]),options)
+    expect(withoutCard).toBeNull()
+  })
+  it('lands at the annotated protrusion and walks to the separate server room',()=>{
+    const lift=point('manor-server-lift'),landing=point('manor-server-landing'),room=point('Lv3_MemoryCenter')
+    expect(data.nodes[landing.node]).toEqual([3,-8,1669.07,-52.8])
+    expect(landing.node).not.toBe(room.node)
+    const path=shortest(data,topology(data,config),lift.node,0,new Set([room.node]),options)
+    expect(path?.legs[0]).toMatchObject({mode:'lift',to:landing.node})
+    expect(path?.legs.slice(1).every(l=>l.mode==='walk')).toBe(true)
+    expect(planRun(data,config,point('manor-arrival').node).tasks.some(t=>t.id===room.id)).toBe(true)
+  })
+  it('keeps the card-only office out of a run after arriving without a card',()=>{
+    const run=planRun(data,{...config,topCard:false,topMode:'all'},point('manor-arrival').node)
+    expect(run.unreachable.map(p=>p.id)).toEqual(expect.arrayContaining(['Lv3_Garden','Lv3_BossOffice']))
+    expect(run.tasks.some(t=>t.mode==='gate')).toBe(false)
+  })
 })
