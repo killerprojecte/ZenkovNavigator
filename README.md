@@ -15,9 +15,14 @@ npm run test:e2e
 - **桌面**：安装 [Tauri 先决条件](https://v2.tauri.app/start/prerequisites/)，运行 `npm run tauri -- dev` 或 `npm run tauri -- build`。桌面壳提供置顶地图小窗，网页是普通独立弹窗。小窗跟随确认后的所在楼层，自动取景本段路线和目标；庄园上、下段不叠画，支持手动预览。从主窗口可收起小窗，退出主窗口时也会一并关闭。
 - **原生手机**：共用 Tauri/Rust 入口和触屏前端。在装好 Android SDK/NDK 或 Xcode 后运行 `npm run tauri -- android init` / `npm run tauri -- ios init`，再 `android dev` / `ios dev`。本版本不提供签名移动安装包。手机网页可单独使用。
 
-## GitHub Pages
+## 网页发布
 
-在 **Settings → Pages → Source** 选择 **GitHub Actions**，网站启用后，`main` 的每次推送均运行 **Publish GitHub Pages**：单测、构建和浏览器回归通过才发布。也可手动重跑。构建产物使用相对路径，支持项目站点的 `/ZenkovNavigator/` 子路径与自定义域名；不提交 `dist/`，不将其他分支发布到线上。
+`main` 每次推送都会运行 **Publish Web**。单测、构建和浏览器回归通过后，同一份 `dist/` 会并行发布到 GitHub Pages 和 EdgeOne Pages（`zzznav` 生产环境）。也可以从 Actions 手动重跑；其他分支不会发布到线上。
+
+- **GitHub Pages**：在 **Settings → Pages → Source** 选择 **GitHub Actions**。
+- **EdgeOne Pages**：从仓库的 Actions secret `EDGEONE_API_TOKEN` 读取部署令牌，只在 EdgeOne 发布步骤使用。
+
+构建产物使用相对路径，同时支持 GitHub Pages 的 `/ZenkovNavigator/` 子路径和 EdgeOne 的站点根路径，不需要分别构建，也不提交 `dist/`。
 
 ## 局内流程
 
