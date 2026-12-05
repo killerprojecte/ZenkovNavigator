@@ -87,6 +87,7 @@ for (f,x,z), ids in lookup.items():
             edges.append((i,j));parent[root(j)]=root(i)
 # User-annotated same-deck doorway. The ground export leaves a single
 # missing grid column across its sill; do not extrapolate any other gaps.
+walk_only_bridges=[]
 for bridge in transit.get('walkBridges',[]):
     def end(xz):
         x,z=xz
@@ -94,7 +95,7 @@ for bridge in transit.get('walkBridges',[]):
                     if abs(nodes[i][2]-bridge['height'])<.1)
     a,b=end(bridge['fromXZ']),end(bridge['toXZ'])
     if not viable(a,b) or blocked(a,b):raise ValueError(bridge['id']+' intersects a wall')
-    edges.append(tuple(sorted((a,b))))
+    (walk_only_bridges if bridge.get('keepRoomBoundary') else edges).append(tuple(sorted((a,b))))
     parent[root(b)]=root(a)
 sizes=collections.Counter(root(i) for i in range(len(nodes)))
 nav={i:[] for i in (1,2,3)}
@@ -258,6 +259,7 @@ for a,b,name in transit.get('railMeshes',[]):
         curve.append([floor,round(x,3),round(max(p[1] for p in ring),3),round(z,3)])
     if math.dist(nodes[indexed[a]['node']][1:],curve[0][1:])>math.dist(nodes[indexed[b]['node']][1:],curve[0][1:]):curve.reverse()
     rail_paths[a+'|'+b]=curve
+edges.extend(walk_only_bridges)
 print('room chamber count',len(room_cells), 'parent coverage',len(authored),'wall faces',len(walls.faces))
 result=dict(cardWalk=card_walk,version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,areas=areas,
             links=links,railPaths=rail_paths,roomCells=room_cells,terrain=terrain)

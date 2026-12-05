@@ -445,3 +445,25 @@ test('touch pinches and pans the same map without changing bearing or selecting 
     await expect(map).toHaveAttribute('data-zoom','1')
   }finally{await ctx.close()}
 })
+
+test('laboratory power step draws the front corridor on the same level',async({page})=>{
+  await page.setViewportSize({width:1440,height:980})
+  await page.goto('/')
+  await page.evaluate(async()=>{
+    const r=await fetch('./data/darkwater.mapdata')
+    const map=await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).json()
+    const origin=map.points.find((p:{id:string})=>p.id==='lab-arrival').node
+    localStorage.setItem('zenkov.run.v2',JSON.stringify({id:'lab-power',floor:2,origin,power:1,visited:[],config:{
+      spawn:'spawn:173201202',mode:'selected',selected:[],top:false,topMode:'loot',
+      exit:'final',allowReference:true,rails:true,lowerRail:false,topCard:false
+    }}))
+  })
+  await page.reload()
+  const step=page.getByRole('button',{name:/^1 开启实验层总控电闸$/})
+  await step.click()
+  const map=page.getByTestId('tactical-map')
+  await expect(map.locator('[data-route-line="1"]').first()).toHaveAttribute('d',/^M/)
+  await page.screenshot({path:'test-results/lab-power-desktop.png',fullPage:true})
+  await page.setViewportSize({width:390,height:844})
+  await page.screenshot({path:'test-results/lab-power-mobile.png',fullPage:true})
+})

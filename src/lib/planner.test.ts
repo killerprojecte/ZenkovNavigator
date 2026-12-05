@@ -291,3 +291,18 @@ it('uses and renders the original upper rail when it is faster, in both directio
     expect(Math.abs(rendered.rail!.at(-1)![1]-data.nodes[to][1])).toBeLessThan(2)
   }
 })
+
+it('walks straight through the front corridor to the Laboratory switch rather than around the supply center',()=>{
+  const origin=data.points.find(p=>p.id==='lab-arrival')!.node
+  const sw=data.points.find(p=>p.id==='173200220:201')!.node
+  const cell=(z:number)=>data.nodes.findIndex(n=>n[0]===2&&n[1]===9.6&&n[2]===683.62&&n[3]===z)
+  const route=shortest(data,topology(data,initial),origin,1,new Set([sw]),{floorMin:2,floorMax:2,transit:false})!
+  expect(route.legs.some(l=>l.from===cell(161.6)&&l.to===cell(164.8))).toBe(true)
+  expect(route.legs.every(l=>l.mode==='walk'&&data.nodes[l.to][3]<=176)).toBe(true)
+  expect(route.legs.filter(l=>data.nodes[l.to][3]>=126).every(l=>data.nodes[l.to][1]<=16)).toBe(true)
+  expect(route.power).toBe(3)
+  const run=planRun(data,initial,origin,1)
+  const task=run.tasks.find(t=>t.id==='173200220:201')
+  expect(task?.node).toBe(sw)
+  expect(run.legs.slice(0,task?.afterLeg).some(l=>l.from===cell(161.6)&&l.to===cell(164.8))).toBe(true)
+})

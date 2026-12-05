@@ -136,6 +136,9 @@
       ]
     }
   ],
-  "walkBridges": [{"id": "security-sample-doorway", "floor": 2, "height": 683.62, "fromXZ": [11.2, 60.8], "toXZ": [11.2, 64.0]}],
+  "walkBridges": [
+    {"id": "security-sample-doorway", "floor": 2, "height": 683.62, "fromXZ": [11.2, 60.8], "toXZ": [11.2, 64.0]},
+    {"id": "lab-power-front-threshold", "floor": 2, "height": 683.62, "fromXZ": [9.6, 161.6], "toXZ": [9.6, 164.8], "keepRoomBoundary": true}
+  ],
   "railMeshes": [["rail01-a", "rail01-b", "Map3D_Spline_Stage_Zenkov1_3_Zipline_01"], ["rail02-a", "rail02-b", "Map3D_Spline_Stage_Zenkov1_3_Zipline_02"]]
 }
