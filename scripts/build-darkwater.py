@@ -7,7 +7,7 @@ import gzip, json, math, sys, collections
 from functools import lru_cache
 from pathlib import Path
 from itertools import product
-from geometry import Walls,chambers
+from geometry import Walls,chambers,split_at_doors
 
 src, output = map(Path, sys.argv[1:3])
 read=lambda n:json.loads((src/n).read_text())
@@ -155,6 +155,15 @@ links=[list(x) for x in transit['links']]
 linked={key for l in links for key in l[:2]}
 authored={r['id']:r for r in records if r['kind']=='room'}
 parts=chambers(nodes,edges,[r for r in rooms if r['group'] in (1,2,3)],contains,STEP)
+def door_seam(id,spec):
+    p=poi_by_id[id]
+    w=p['world']
+    return (p['floor'],-w['x'],w['y']*1.5,w['z'],*spec)
+for id,chunks in parts.items():
+    anchor=authored[id]['node']
+    chunks.sort(key=lambda c:(anchor not in c,-len(c),min(c)))
+ordered={id:[(c,authored[id]['node'] if authored[id]['node'] in c else None) for c in chunks] for id,chunks in parts.items()}
+parts=split_at_doors(ordered,nodes,edges,[door_seam(id,spec) for id,spec in transit['roomDoorSeams'].items()],STEP)
 room_cells={}
 replacements=[]
 groups=[]
@@ -162,7 +171,6 @@ assignment=collections.defaultdict(list)
 for old in authored.values():
     id=old['id']; chunks=parts[id]
     # Preserve the main room identifier for the chamber containing its old anchor.
-    chunks.sort(key=lambda c:(old['node'] not in c,-len(c),min(c)))
     if id in linked:replacements.append(dict(old,id='transfer:'+id,kind='transit'))
     if not chunks:
         replacements.append(old)
@@ -200,6 +208,11 @@ records=[r for r in records if r['kind']!='room']+replacements
 # reader, while selection and navigation target the room behind it.
 for id,reader in key_rooms.items():
     room=next(p for p in replacements if p['id']==id and p['kind']=='room')
+    inside=transit['keyRoomInteriors'].get(id)
+    if inside:
+        chamber_parent=id.split('#')[0]
+        eligible=[p for p in replacements if p['kind']=='room' and p['id'].split('#')[0]==chamber_parent]
+        room=min(eligible,key=lambda p:min(math.dist(nodes[i][1:],inside) for i in room_cells[p['id']]))
     w=poi_by_id[reader]['world']
     floor_node,_=attach(room['floor'],w['x'],w['y'],w['z'])
     room.update(key=True,marker=[-w['x'],nodes[floor_node][2],w['z']])

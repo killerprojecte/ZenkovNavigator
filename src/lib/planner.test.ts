@@ -182,3 +182,25 @@ it('routes from the Manor entrance around the back of the ring, not through the 
   expect(crossings.every(l=>data.nodes[l.from][1]<-10.4&&data.nodes[l.to][1]<-10.4)).toBe(true)
   expect(route!.legs.some(l=>data.nodes[l.to][1]<=-14.4&&data.nodes[l.to][3]>10)).toBe(true)
 })
+
+it('separates known room-door and corridor thresholds without blocking normal walking',()=>{
+  const examples=[
+    ['Lv1_Storage_Room1_Corridor_Part#2','Lv1_Storage_Room1_Corridor_Part#3'],
+    ['Lv1_Maintenance_Room2','Lv1_Maintenance_Room2#2'],
+    ['Lv2_Prison_Area_02','Lv2_Prison_Area_02#3'],
+    ['Lv2_ExperimentalArea_06','Lv2_ExperimentalArea_06#8'],
+  ]
+  for(const [left,right] of examples){
+    const a=new Set(data.roomCells![left])
+    const b=new Set(data.roomCells![right])
+    expect(a.size).toBeGreaterThan(0)
+    expect(b.size).toBeGreaterThan(0)
+    expect([...a].some(i=>b.has(i))).toBe(false)
+    const origin=[...a][0], floor=data.nodes[origin][0]
+    expect(shortest(data,topology(data,initial),origin,0,b,{floorMin:floor,floorMax:floor,transit:false})).not.toBeNull()
+  }
+  const guess=data.points.filter(p=>p.id.startsWith('sample-lift-'))
+  expect(guess).toHaveLength(4)
+  expect(guess.every(p=>p.kind==='lift'&&p.floor===2)).toBe(true)
+  expect(data.links.some(l=>l[0].startsWith('sample-lift-')||l[1].startsWith('sample-lift-'))).toBe(false)
+})

@@ -8,7 +8,7 @@ import { Separator } from '@/components/ui/separator'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { DEFAULT_VIEW, EXIT_ICON, KEY_ICON, onLevel, TacticalMap } from '@/components/map'
+import { DEFAULT_VIEW, EXIT_ICON, KEY_ICON, PORTAL_ICON, onLevel, TacticalMap } from '@/components/map'
 import type { MapLevel } from '@/components/map'
 import { FLOOR_NAMES, FLOORS, powerBit } from '@/lib/types'
 import type { Config, Floor, MapData, Point, Route, Task } from '@/lib/types'
@@ -66,6 +66,7 @@ function Options<T extends string>({label,value,options,pick}:{label:string;valu
 const LEVELS=[['main','庄园上段'],['lower','主机区下段']] as const
 const fromNode=(data:MapData, f:Floor, id:number):MapLevel=>onLevel(data.nodes[id],f,'lower')&&f===3?'lower':'main'
 function Icon({task}:{task:Task}){
+  if(task.mode==='finalLift')return <img className="size-4 shrink-0" src={PORTAL_ICON} alt=""/>
   const Component=task.kind==='power'?Zap:task.kind==='exit'?DoorOpen:task.mode==='rail'?TrainFront:task.mode==='gate'?CreditCard:task.kind==='link'?ArrowDownUp:task.kind==='arrive'?Flag:MapPin
   return <Component className="size-4 shrink-0 text-muted-foreground" aria-hidden/>
 }

@@ -13,7 +13,9 @@ export const onLevel=(n:Node,f:Floor,level:MapLevel)=>n[0]===f&&(f!==3||(level==
 const marker=(file:string)=>import.meta.env.BASE_URL+'markers/'+file
 export const KEY_ICON=marker('PointIconZenkovKey.png')
 export const EXIT_ICON=marker('PointIconEvacuate.png')
-const exitIcon=(q:Point)=>q.exit==='monster'?marker('Zenkov_MapIcon33.png'):q.exit==='final'?marker('PointIconBoss03.png'):EXIT_ICON
+export const PORTAL_ICON=marker('Zenkov_MapIcon27.png')
+const shownExit=(q:Point)=>q.kind==='exit'&&(q.exit==='top'||q.exit==='final'||q.id==='173200090:201')
+const exitIcon=(q:Point)=>q.exit==='final'?marker('PointIconBoss03.png'):EXIT_ICON
 type Props={data:MapData,floor:Floor,level:MapLevel,ceiling?:number,view:MapView,route?:Route,color?:string,roadColor?:string,names?:boolean,spawn?:string,selected?:string[],selecting?:boolean,locating?:boolean,origin?:number,focus?:number,dark?:boolean,fitRoute?:boolean,compact?:boolean,onView:(view:MapView)=>void,onPoint?:(point:Point)=>void}
 type XY=[number,number]
 const rounded=(x:number)=>Math.round(x*100)/100
@@ -90,8 +92,12 @@ export function TacticalMap(p:Props){
     if(x>=10&&x<=w-10&&y>=10&&y<=h-10&&markers.every(m=>Math.hypot(x-m.position[0],y-m.position[1])>=16))
       markers.push({step:i+1,position})
   })
-  const rankedPins=points.filter(q=>q.kind==='room'? !compact&&(q.key||p.names):
-    compact?q.kind==='exit'&&route?.exit?.id===q.id:['card','lift','spawn','arrival','power','portal','exit'].includes(q.kind))
+  const rankedPins=points.filter(q=>{
+    if(q.kind==='exit')return shownExit(q)&&(!compact||route?.exit?.id===q.id)
+    if(q.kind==='room')return !compact&&(q.key||p.names)
+    if(compact)return q.kind==='portal'&&steps.some(t=>t.mode==='finalLift'&&t.node===q.node)
+    return ['card','lift','spawn','arrival','power','portal'].includes(q.kind)
+  })
   const pins=rankedPins.map(q=>({q,at:q.marker?project(...q.marker):px(data.nodes[q.node])}))
     .filter(({q,at:[x,y]})=>(q.marker?.[1]??-Infinity)<=ceiling&&x>=-12&&x<=w+12&&y>=-12&&y<=h+12)
   let walk='',last=-1
@@ -175,19 +181,20 @@ export function TacticalMap(p:Props){
         <circle cx={x} cy={y} r={7.3} fill={ink} stroke={halo} strokeWidth={1.4}/>
         <text x={x} y={y+.2} dominantBaseline="central" textAnchor="middle" fontWeight={700} fontSize={8.4} fill={halo}>{step}</text>
       </g>)}
-      {compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit').map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
+      {compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit'&&!pins.some(({q})=>q.kind==='portal'&&q.node===t.node)).map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
     </svg>
     <Button data-map-control type="button" size="icon-sm" variant={orbit?'default':'outline'} aria-pressed={orbit}
       aria-label="拖动旋转地图" title="拖动旋转，也可用鼠标右键拖动"
       className="absolute right-2 bottom-2 z-10 bg-background/90 text-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={()=>setOrbit(x=>!x)}><Orbit/></Button>
     {pins.map(({q,at:[x,y]})=>{
+      const icon=q.kind==='exit'?exitIcon(q):q.kind==='portal'?PORTAL_ICON:undefined
       const Icon=iconFor(q), card=q.key||q.kind==='card', active=marked.has(q.id)||p.spawn===q.id||p.focus===q.node
-      if(compact)return <img key={q.id} alt={q.label} title={q.label} src={exitIcon(q)} className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 object-contain" style={{left:x,top:y}}/>
+      if(compact)return <img key={q.id} alt={q.label} title={q.label} src={icon} className="pointer-events-none absolute size-6 -translate-x-1/2 -translate-y-1/2 object-contain" style={{left:x,top:y}}/>
       return <Button key={q.id} type="button" size="icon-xs" variant={active?'default':'outline'}
         aria-label={q.label+(q.key?' · 卡房':'')} aria-pressed={q.kind==='room'&&p.selecting||q.kind==='spawn'&&p.spawn!==undefined?marked.has(q.id)||p.spawn===q.id:undefined}
         data-map-marker={q.key?'key-room':q.kind} title={q.label+(q.key?' · 卡房':'')} className="absolute size-6 -translate-x-1/2 -translate-y-1/2 rounded-md shadow-none transition-none hover:z-10 focus-visible:z-10"
         style={{left:x,top:y}} onClick={()=>p.onPoint?.(q)}>
-        {q.kind==='spawn'?<span className="text-xs font-semibold tabular-nums">{q.label.match(/\d+$/)?.[0]??'•'}</span>:card?<img alt="" src={KEY_ICON} className="size-5"/>:q.kind==='exit'?<img alt="" src={exitIcon(q)} className="size-5"/>:<Icon className="size-3.5"/>}
+        {q.kind==='spawn'?<span className="text-xs font-semibold tabular-nums">{q.label.match(/\d+$/)?.[0]??'•'}</span>:card?<img alt="" src={KEY_ICON} className="size-5"/>:icon?<img alt="" src={icon} className="size-5"/>:<Icon className="size-3.5"/>}
         {p.names&&<span className="pointer-events-none absolute top-6 left-1/2 -translate-x-1/2 rounded bg-background px-1 text-[10px] leading-4 text-foreground">{q.label}</span>}
       </Button>
     })}

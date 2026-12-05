@@ -10,7 +10,7 @@ output.mkdir(parents=True, exist_ok=True)
 for key, filename in {
     'keyroom': 'PointIconZenkovKey.png',
     'exit': 'PointIconEvacuate.png',
-    'encounterExit': 'Zenkov_MapIcon33.png',
+    'portal': 'Zenkov_MapIcon27.png',
     'finalBattlePortal': 'PointIconBoss03.png',
 }.items():
     match = re.search(rf"\b{key}:'data:image/png;base64,([a-zA-Z0-9+/=]+)#/{re.escape(filename)}'", atlas)

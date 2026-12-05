@@ -170,10 +170,15 @@ test('fixed marker anchors pan with the model, right-drag orbits, and the map su
   const card=cards.first()
   await card.click()
   await expect(region.locator('[data-map-marker="room"]')).toHaveCount(0)
-  await expect(region.getByRole('button',{name:'撤离锚点·仓储区'}).locator('img')).toHaveAttribute('src',/PointIconEvacuate/)
-  await expect(region.getByRole('button',{name:'撤离锚点·奇遇'}).locator('img')).toHaveAttribute('src',/Zenkov_MapIcon33/)
+  await expect(region.locator('[data-map-marker="exit"]')).toHaveCount(0)
   await page.getByRole('tab',{name:'实验层',exact:true}).click()
   await expect(region.getByRole('button',{name:'撤离锚点·终结之役'}).locator('img')).toHaveAttribute('src',/PointIconBoss03/)
+  await expect(region.getByRole('button',{name:'撤离锚点·供电中心'}).locator('img')).toHaveAttribute('src',/PointIconEvacuate/)
+  await expect(region.locator('[data-map-marker="exit"]')).toHaveCount(2)
+  const portals=region.getByRole('button',{name:'进入顶层专用梯厅',exact:true})
+  await expect(portals).toHaveCount(2)
+  for(const portal of await portals.all())await expect(portal.locator('img')).toHaveAttribute('src',/Zenkov_MapIcon27/)
+  await expect(region.getByRole('button',{name:/^样本收押区.*电梯/})).toHaveCount(4)
   await page.getByRole('tab',{name:'阿塔庄园',exact:true}).click()
   const entry=(await region.getByRole('button',{name:'阿塔庄园入口',exact:true}).boundingBox())!
   const exit=(await region.getByRole('button',{name:'阿塔庄园撤离点',exact:true}).boundingBox())!
@@ -230,4 +235,20 @@ test('high-DPI uses a native backing store and touch-layout rotation is availabl
     await page.getByRole('button',{name:'复位地图',exact:true}).click()
     await page.screenshot({path:'test-results/mobile-dark-hidpi.png',fullPage:true})
   }finally{await ctx.close()}
+})
+
+test('a room and its adjoining passage are separately selectable on the geometry',async({page})=>{
+  await page.setViewportSize({width:1440,height:980})
+  await page.goto('/')
+  const map=page.getByTestId('tactical-map')
+  await expect(map).toHaveAttribute('data-model','3d')
+  const room=map.locator('[data-room="Lv1_Storage_Room1_Corridor_Part#2"]')
+  const passage=map.locator('[data-room="Lv1_Storage_Room1_Corridor_Part#3"]')
+  for(const pin of [room,passage]){
+    await pin.focus();await pin.press('Enter')
+    await expect(pin).toHaveAttribute('aria-pressed','true')
+    if(pin===room)await expect(passage).toHaveAttribute('aria-pressed','false')
+  }
+  await expect(page.getByText('已选 2 个区域')).toBeVisible()
+  await page.screenshot({path:'test-results/door-chambers.png',fullPage:true})
 })
