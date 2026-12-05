@@ -11,13 +11,13 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-- **网页 / 手机**：生产版静态托管 `dist/`，用 HTTPS 或 localhost 安装 PWA；首次安装缓存完成后可离线。鼠标左拖旋转、右拖平移；触屏默认拖动旋转，可切换平移。可缩放，并在 0°–78° 之间改变俯视倾角。能源层和实验层可以剖切隐藏高处遮挡。
+- **网页 / 手机**：生产版静态托管 `dist/`，用 HTTPS 或 localhost 安装 PWA；首次安装缓存完成后可离线。鼠标左拖旋转、右拖平移；触屏单指拖动旋转，可切换单指平移；双指同时平移、捏合缩放，轻点仍然选区。可缩放，并在 0°–78° 之间改变俯视倾角。能源层和实验层可以剖切隐藏高处遮挡。
 - **桌面**：安装 [Tauri 先决条件](https://v2.tauri.app/start/prerequisites/)，运行 `npm run tauri -- dev` 或 `npm run tauri -- build`。桌面壳提供置顶地图小窗，网页是普通独立弹窗。小窗跟随确认后的所在楼层，自动取景本段路线和目标；庄园上、下段不叠画，支持手动预览。从主窗口可收起小窗，退出主窗口时也会一并关闭。
 - **原生手机**：共用 Tauri/Rust 入口和触屏前端。在装好 Android SDK/NDK 或 Xcode 后运行 `npm run tauri -- android init` / `npm run tauri -- ios init`，再 `android dev` / `ios dev`。本版本不提供签名移动安装包。手机网页可单独使用。
 
 ## GitHub Pages
 
-在 **Settings → Pages → Source** 选择 **GitHub Actions**，然后从 `main` 运行 **Publish GitHub Pages**。构建产物使用相对路径，支持项目站点的 `/ZenkovNavigator/` 子路径与自定义域名；不提交 `dist/`，不自动发布普通提交。
+在 **Settings → Pages → Source** 选择 **GitHub Actions**，网站启用后，`main` 的每次推送均运行 **Publish GitHub Pages**：单测、构建和浏览器回归通过才发布。也可手动重跑。构建产物使用相对路径，支持项目站点的 `/ZenkovNavigator/` 子路径与自定义域名；不提交 `dist/`，不将其他分支发布到线上。
 
 ## 局内流程
 

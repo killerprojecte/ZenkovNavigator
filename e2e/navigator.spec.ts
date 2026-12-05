@@ -411,3 +411,37 @@ test('resets selected rooms between runs without clearing spawn or extraction op
   await page.setViewportSize({width:390,height:844})
   await page.screenshot({path:'test-results/reset-rooms-mobile.png',fullPage:true})
 })
+
+test('touch pinches and pans the same map without changing bearing or selecting a room',async({browser})=>{
+  const ctx=await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844}})
+  try{
+    const page=await ctx.newPage()
+    const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message))
+    await page.goto('/')
+    const map=page.getByTestId('tactical-map')
+    await expect(map).toHaveAttribute('data-model','3d')
+    const bounds=(await map.boundingBox())!
+    const {x,y}=bounds
+    const cd=await ctx.newCDPSession(page)
+    const p=(id:number,a:number,b:number)=>({id,x:x+a,y:y+b})
+    const element=map.locator('[data-room="Lv1_Core"]')
+    const X=()=>element.getAttribute('cx').then(Number)
+    const startX=await X()
+    await cd.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p(1,105,120)]})
+    await cd.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[p(1,105,120),p(2,205,120)]})
+    await cd.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[p(1,140,137),p(2,240,137)]})
+    await expect.poll(X).toBeCloseTo(startX+35,1)
+    await expect(map).toHaveAttribute('data-zoom','1')
+    await cd.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[p(1,115,137),p(2,265,137)]})
+    await expect(map).toHaveAttribute('data-zoom','1.5')
+    await expect(map).toHaveAttribute('data-angle','0')
+    await cd.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+    await expect(page.getByText('已选 0 个区域')).toBeVisible()
+    expect(errors).toEqual([])
+    await page.screenshot({path:'test-results/mobile-touch-zoom.png',fullPage:true})
+    await page.getByRole('button',{name:'复位地图',exact:true}).tap()
+    await page.getByRole('button',{name:/· 卡房$/}).first().tap()
+    await expect(page.getByText('已选 1 个区域')).toBeVisible()
+    await expect(map).toHaveAttribute('data-zoom','1')
+  }finally{await ctx.close()}
+})

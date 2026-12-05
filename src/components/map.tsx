@@ -7,10 +7,12 @@ import type { Picker, RoomCells, Road } from '@/components/terrain'
 import { directionalArrows, numberedTasks, routeOutline, segmentColor, transferStrokes, walkStrokes } from '@/lib/route-ink'
 import type { MapData, Floor, Point, Route, Node } from '@/lib/types'
 
-export type MapView={angle:number,tilt:number,zoom:number,panX:number,panY:number}
+import { dragView, pinchView } from '@/lib/map-gestures'
+import type { MapView, XY as TouchPoint } from '@/lib/map-gestures'
+export type { MapView } from '@/lib/map-gestures'
+export { MIN_TILT, MAX_TILT } from '@/lib/map-gestures'
 export type MapLevel='main'|'lower'
 export const DEFAULT_VIEW:MapView={angle:0,tilt:29,zoom:1,panX:0,panY:0}
-export const MIN_TILT=0, MAX_TILT=78
 export const LOWER_HEIGHT=1685
 export const onLevel=(n:Node,f:Floor,level:MapLevel)=>n[0]===f&&(f!==3||(level==='lower')===(n[2]<LOWER_HEIGHT))
 const marker=(file:string)=>import.meta.env.BASE_URL+'markers/'+file
@@ -40,6 +42,7 @@ export function TacticalMap(p:Props){
   const svg=useRef<SVGSVGElement>(null),[size,setSize]=useState({w:0,h:0}),[gpu,setGPU]=useState(false)
   const picker=useRef<Picker|null>(null)
   const drag=useRef<{x:number,y:number,view:MapView,moved:boolean,rotate:boolean,pointer:number}|null>(null)
+  const touch=useRef<{points:Map<number,TouchPoint>;base:TouchPoint[];start:MapView;last:MapView;moved:boolean;rotate:boolean}|null>(null)
   const [orbit,setOrbit]=useState(false)
   const suppressClick=useRef(false)
   const dark=!!p.dark
@@ -204,34 +207,91 @@ export function TacticalMap(p:Props){
     }
     const q=id&&byId.get(id);if(q)p.onPoint(q)
   }
+  function finishTouch(e:React.PointerEvent<HTMLDivElement>,cancelled=false){
+    const gesture=touch.current
+    if(!gesture?.points.has(e.pointerId))return
+    gesture.points.delete(e.pointerId)
+    if(gesture.points.size){
+      gesture.start=gesture.last
+      gesture.base=[...gesture.points.values()].slice(0,2)
+      return
+    }
+    touch.current=null
+    if(!cancelled&&!gesture.moved&&!(e.target as Element).closest('button'))pointerPick(e)
+    if(cancelled||gesture.moved)suppressClick.current=true
+  }
   const iconFor=(q:Point)=>q.kind==='lift'?ArrowDownToLine:q.kind==='exit'?DoorOpen:q.kind==='power'?Zap:q.kind==='arrival'?Flag:MapPin
   return <div role="region" aria-label={(compact?'小窗':'黑水基地')+'地图'} className="relative size-full touch-none overflow-hidden bg-muted cursor-grab active:cursor-grabbing"
     onContextMenu={e=>e.preventDefault()}
     onPointerDown={e=>{
-      if(!e.isPrimary||e.button!==0&&e.button!==2||(e.target as Element).closest('[data-map-control]'))return
+      if((e.target as Element).closest('[data-map-control]'))return
+      if(e.pointerType==='touch'){
+        const first=!touch.current
+        if(first){
+          suppressClick.current=false
+          touch.current={points:new Map(),base:[],start:view,last:view,moved:false,rotate:!orbit}
+        }
+        const gesture=touch.current!
+        gesture.points.set(e.pointerId,{x:e.clientX,y:e.clientY})
+        if(gesture.points.size<=2){
+          gesture.start=gesture.last
+          gesture.base=[...gesture.points.values()]
+        }
+        if(!first){
+          gesture.moved=true;suppressClick.current=true
+          for(const id of gesture.points.keys())e.currentTarget.setPointerCapture(id)
+        }
+        return
+      }
+      if(!e.isPrimary||e.button!==0&&e.button!==2)return
       suppressClick.current=false
-      drag.current={x:e.clientX,y:e.clientY,view,moved:false,rotate:e.pointerType==='mouse'?e.button===0:!orbit,pointer:e.pointerId}
+      drag.current={x:e.clientX,y:e.clientY,view,moved:false,rotate:e.button===0,pointer:e.pointerId}
     }}
     onPointerMove={e=>{
+      if(e.pointerType==='touch'){
+        const gesture=touch.current
+        if(!gesture?.points.has(e.pointerId))return
+        gesture.points.set(e.pointerId,{x:e.clientX,y:e.clientY})
+        const [a,b]=gesture.points.values(),[from,second]=gesture.base
+        if(!a||!from)return
+        const x=a.x-from.x,y=a.y-from.y
+        if(!gesture.moved&&Math.hypot(x,y)<6)return
+        if(!gesture.moved){
+          gesture.moved=true;suppressClick.current=true;e.currentTarget.setPointerCapture(e.pointerId)
+        }
+        if(b&&second){
+          const {left,top,width,height}=e.currentTarget.getBoundingClientRect()
+          gesture.last=pinchView(gesture.start,[from,second],[a,b],{x:left+width/2,y:top+height/2})
+        }else gesture.last=dragView(gesture.start,x,y,gesture.rotate)
+        p.onView(gesture.last)
+        return
+      }
       const d=drag.current;if(!d||d.pointer!==e.pointerId||!e.buttons)return
       const x=e.clientX-d.x,y=e.clientY-d.y
       if(!d.moved&&Math.hypot(x,y)<5)return
       if(!d.moved){d.moved=true;suppressClick.current=true;e.currentTarget.setPointerCapture(e.pointerId)}
-      if(d.rotate){
-        const angle=((Math.round(d.view.angle-x*.48)+180)%360+360)%360-180
-        p.onView({...d.view,angle,tilt:Math.max(MIN_TILT,Math.min(MAX_TILT,Math.round(d.view.tilt+y*.25)))})
-      }else p.onView({...d.view,panX:d.view.panX+x,panY:d.view.panY+y})
+      p.onView(dragView(d.view,x,y,d.rotate))
     }}
     onPointerUp={e=>{
+      if(e.pointerType==='touch'){finishTouch(e);return}
       if(drag.current?.pointer!==e.pointerId)return
       if(!drag.current.moved&&!(e.target as Element).closest('button'))pointerPick(e)
       drag.current=null
     }}
-    onPointerCancel={()=>{drag.current=null;suppressClick.current=false}}
-    onLostPointerCapture={()=>{drag.current=null}}
+    onPointerCancel={e=>{
+      if(e.pointerType==='touch'){finishTouch(e,true);return}
+      drag.current=null;suppressClick.current=true
+    }}
+    onLostPointerCapture={e=>{
+      // The initial touch can transfer its implicit capture from a pin or
+      // the SVG to the map. That child event does not end the gesture.
+      if(e.target!==e.currentTarget)return
+      if(e.pointerType==='touch'){finishTouch(e,true);return}
+      drag.current=null
+    }}
     onClickCapture={e=>{if(suppressClick.current&&e.detail){e.preventDefault();e.stopPropagation();suppressClick.current=false}}}>
     {data.terrain&&<TerrainView meshes={data.terrain[floor]} camera={camera} floor={floor} lower={level==='lower'} road={roadColor} dark={dark} rooms={rooms} marked={marked} cell={data.cell} pick={picker} onReady={setGPU} segments={groundRoads} decals={decals}/>}
-    <svg ref={svg} data-testid={compact?'overlay-map':'tactical-map'} data-model={gpu?'3d':'software'} data-angle={view.angle} data-tilt={view.tilt}
+    <svg ref={svg} data-testid={compact?'overlay-map':'tactical-map'} data-model={gpu?'3d':'software'} data-angle={view.angle} data-tilt={view.tilt} data-zoom={view.zoom}
       viewBox={`0 0 ${w||1} ${h||1}`} preserveAspectRatio="none" className="absolute inset-0 size-full select-none active:cursor-grabbing" aria-label="可拖动的立体地图">
       {!gpu&&<g pointerEvents="none">{fallback.map(({v,color},i)=><path key={i} fill={color} d={'M'+v.map(pos=>project(...pos).map(rounded).join(',')).join('L')+'Z'}/>)}</g>}
       {rooms.map(r=>{
@@ -264,7 +324,7 @@ export function TacticalMap(p:Props){
       {!gpu&&compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit'&&!pins.some(({q})=>(q.kind==='portal'||q.kind==='lift')&&q.node===t.node)).map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
     </svg>
     <Button data-map-control type="button" size="icon-sm" variant={orbit?'default':'outline'} aria-pressed={orbit}
-      aria-label="切换触屏平移" title="触屏切换旋转与平移；鼠标左键旋转、右键平移"
+      aria-label="切换触屏平移" title="切换单指平移；双指可平移和捏合缩放"
       className="absolute right-2 bottom-2 z-10 bg-background/90 [@media(pointer:fine)]:hidden text-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={()=>setOrbit(x=>!x)}><Orbit/></Button>
     {pins.map(({q,at:[x,y]})=>{
       const icon=pinImage(q)
