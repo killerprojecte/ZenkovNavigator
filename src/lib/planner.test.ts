@@ -88,3 +88,16 @@ it('orders small selections against the total evacuation cost rather than visiti
   expect(r.tasks.map(t=>t.id)).toEqual(['far','near','end'])
   expect(r.seconds).toBeLessThan((1+2*Math.hypot(6,1)+1)/5.2)
 })
+
+it('preserves all 56 numbered room footprints, and aligns the supplied Manor entrance and exit',()=>{
+  const areas=data.areas!
+  expect(areas).toHaveLength(56)
+  expect([1,2,3].map(f=>areas.filter(a=>a.floor===f).length)).toEqual([27,18,11])
+  expect(new Set(areas.map(a=>a.id))).toEqual(new Set(data.points.filter(p=>p.kind==='room').map(p=>p.id)))
+  for(const a of areas)for(const [base,top,poly] of a.shapes)expect(top>base&&poly.length>=3).toBe(true)
+  const entry=data.points.find(p=>p.id==='manor-arrival')!
+  const exit=data.points.find(p=>p.id==='manor-exit')!
+  expect(data.nodes[entry.node]).toEqual([3,4.8,1696.97,43.2])
+  expect(data.nodes[exit.node]).toEqual([3,-25.6,1705.87,-57.6])
+  expect(exit.approx).toBe(false)
+})

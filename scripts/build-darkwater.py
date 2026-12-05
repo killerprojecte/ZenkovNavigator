@@ -72,6 +72,7 @@ def layer_for(p):
     x,y,z=(p['world'][a] for a in 'xyz')
     return next((l for l in layers if l['minY']<=y<=l['maxY'] and abs(x-l['centerX'])*2*l['scale']<=l['width'] and abs(z-l['centerZ'])*2*l['scale']<=l['height']),None)
 records=[]
+areas=[]
 def record(id,label,f,x,y,z,kind,**attrs):
     idx,delta=attach(f,x,y,z)
     rec=dict(id=id,label=label,floor=f,node=idx,kind=kind,offset=delta,**attrs)
@@ -104,15 +105,21 @@ for r in rooms:
         x,y,z=map(ref['world'].get,'xyz')
     else:y=shape['base']+.4
     record(r['id'],r['zh'],f,x,y,z,'room',loot=loot,key=key)
+    def prism(shape):
+        return [round(shape['base']*1.5,2),round(shape['top']*1.5,2),
+                [[round(-x,2),round(z,2)] for x,z in shape['ring']]]
+    # Store every footprint/sub-height, not the source POIs or 3D meshes.
+    areas.append(dict(id=r['id'],floor=f,shapes=[prism(s) for s in r['shapes']],
+                      holes=[prism(s) for s in r.get('holes',[])]))
 transit=json.loads(Path(__file__).with_name("transit.json").read_text())
 for id,label,f,x,y,z,kind,*extra in transit['anchors']:
-    record(id,label,f,x,y,z,kind,**({'exit':extra[0],'approx':True} if extra else {}))
+    record(id,label,f,x,y,z,kind,**({'exit':extra[0],'approx':len(extra)==1} if extra else {}))
 indexed={r['id']:r for r in records}
 for a,b,*_ in transit['links']:
     if a not in indexed or b not in indexed:raise ValueError((a,b))
 for rec in records:
     if rec['kind']!='room' or rec['offset']>4:print(rec, 'component',root(rec['node']),sizes[root(rec['node'])])
 print('mesh nodes',len(nodes),'walk links',len(edges),'components',sizes.most_common(24))
-result=dict(version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,links=transit["links"])
+result=dict(version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,areas=areas,links=transit["links"])
 payload=(json.dumps(result,ensure_ascii=False,separators=(',',':'))+'\n').encode()
 output.write_bytes(gzip.compress(payload,compresslevel=9,mtime=0) if output.suffix in ('.gz','.mapdata') else payload)

@@ -11,7 +11,7 @@ const defaultConfig:Config={spawn:'spawn:173201202',mode:'selected',selected:[],
 const nativeMobile=()=>isTauri()&&/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 const SESSION='zenkov.run.v1',SETTINGS='zenkov.preferences.v1',OVERLAY='zenkov.overlay.v1'
 type Run={id:string;started:number;config:Config;floor:Floor;origin:number;power:number;visited:string[]}
-type Preferences={angle:number;tilt:number;color:string;roadColor:string}
+type Preferences={angle:number;tilt:number;color:string;roadColor:string;roomNames:boolean}
 type Snapshot={floor:Floor;runId?:string;tasks:Task[];active?:Task;seconds?:number;warning?:string}
 const secs=(n:number)=>n<1?'0 秒':n<60?Math.ceil(n)+' 秒':Math.floor(n/60)+' 分 '+Math.ceil(n%60)+' 秒'
 function read<T>(key:string,fallback:T):T {try{return JSON.parse(localStorage.getItem(key)??'null')??fallback}catch{return fallback}}
@@ -44,6 +44,8 @@ function Navigator(){
   const [view,setView]=useState(()=>({...DEFAULT_VIEW,...read<Partial<Preferences>>(SETTINGS,{})}))
   const [color,setColor]=useState(()=>read<Partial<Preferences>>(SETTINGS,{}).color??'#fb7185')
   const [roadColor,setRoadColor]=useState(()=>read<Partial<Preferences>>(SETTINGS,{}).roadColor??'#2a2545')
+  const [roomNames,setRoomNames]=useState(()=>read<Partial<Preferences>>(SETTINGS,{}).roomNames??true)
+  const [focusedPoint,setFocusedPoint]=useState<Point>()
   const [filter,setFilter]=useState<'all'|'loot'|'key'>('all'),[query,setQuery]=useState('')
   const panel=useRef<HTMLElement>(null),worker=useRef<Worker|null>(null),sent=useRef<MapData|undefined>(undefined),request=useRef(0)
   const current=run?.config??draft
@@ -62,7 +64,7 @@ function Navigator(){
     return()=>{worker.current=null;w.terminate()}
   },[])
   useEffect(()=>{write(SESSION,run??null)},[run])
-  useEffect(()=>{write(SETTINGS,{angle:view.angle,tilt:view.tilt,color,roadColor})},[view.angle,view.tilt,color,roadColor])
+  useEffect(()=>{write(SETTINGS,{angle:view.angle,tilt:view.tilt,color,roadColor,roomNames})},[view.angle,view.tilt,color,roadColor,roomNames])
   useEffect(()=>{
     if(!data||!run||!worker.current)return
     const id=++request.current
@@ -77,7 +79,7 @@ function Navigator(){
     if(isTauri())void emit('zenkov-overlay',snapshot).catch(()=>{})
   },[floor,route,run,warning])
   const update=<K extends keyof Config>(key:K,value:Config[K])=>{setDraft(d=>({...d,[key]:value}));if(run)setRun(r=>r&&({...r,config:{...r.config,[key]:value}}))}
-  const changeFloor=(f:Floor)=>{setFloor(f);setFocus(undefined);setView(v=>({...v,panX:0,panY:0}));setQuery('');setFilter('all')}
+  const changeFloor=(f:Floor)=>{setFloor(f);setFocus(undefined);setFocusedPoint(undefined);setView(v=>({...v,panX:0,panY:0}));setQuery('');setFilter('all')}
   function start(){
     const p=points.get(draft.spawn);if(!p)return
     setRoute(undefined);setRun({id:crypto.randomUUID().slice(0,8).toUpperCase(),started:Date.now(),config:draft,floor:p.floor,origin:p.node,power:0,visited:[]})
@@ -104,6 +106,10 @@ function Navigator(){
     if(isTauri()){try{await invoke('open_overlay')}catch{setPlanError('桌面小窗无法打开')}return}
     const url=new URL(location.href);url.search='?overlay=1';window.open(url,'zenkov-overlay','popup,width=390,height=390')
   }
+  const floorRooms=data?.points.filter(p=>p.floor===floor&&p.kind==='room')??[]
+  const numbers=new Map(floorRooms.map((p,i)=>[p.id,String(i+1).padStart(2,'0')]))
+  const regionBounds=focusedPoint&&data?.areas?.find(x=>x.id===focusedPoint.id)?.shapes
+  const highlightPoint=(p:Point)=>{setFocus(p.node);setFocusedPoint(p)}
   const visibleRooms=data?.points.filter(p=>p.floor===floor&&p.kind==='room'&&(!query||p.label.includes(query))&&(filter==='all'||filter==='loot'&&p.loot||filter==='key'&&p.key))??[]
   const spawnPoints=data?.points.filter(p=>p.kind==='spawn')??[]
   const shift=route?.tasks.filter(t=>t.floor===floor)??[]
@@ -127,7 +133,7 @@ function Navigator(){
         </Section>
         <Section n={2} title="撤离方式">
           {current.top?<div className="fixed-exit"><DoorOpen size={18}/><div><strong>顶层撤离</strong><small>已选前往顶层，撤离方式自动锁定</small></div></div>
-          :<div className="choice-list">{([['final','终局撤离','经专用梯厅进入终结之役'],['monster','怪物撤离','选择可达的奇遇撤离锚点']] as const).map(([id,label,detail])=><label className="choice" key={id}><input type="radio" name="extraction" checked={current.exit===id} onChange={()=>update('exit',id)}/><span><strong>{label}</strong><small>{detail}</small></span></label>)}</div>}
+          :<div className="choice-list">{([['final','终局撤离','经顶层专用梯厅进入终结之役'],['monster','怪物撤离','选择可达的奇遇撤离锚点']] as const).map(([id,label,detail])=><label className="choice" key={id}><input type="radio" name="extraction" checked={current.exit===id} onChange={()=>update('exit',id)}/><span><strong>{label}</strong><small>{detail}</small></span></label>)}</div>}
         </Section>
         <Section n={3} title="出生点">
           <div className="spawn-list" role="group" aria-label="五个出生点">{spawnPoints.map((p,i)=><Button key={p.id} variant={current.spawn===p.id?'outline':'ghost'} aria-label={p.label} aria-pressed={current.spawn===p.id} disabled={!!run} onClick={()=>{update('spawn',p.id);changeFloor(p.floor);setFocus(p.node)}}>{String(i+1).padStart(2,'0')}</Button>)}</div>
@@ -136,7 +142,7 @@ function Navigator(){
           <details className="options"><summary><SlidersHorizontal size={15}/> 交通与参考数据</summary>
             <Toggle label="启用空轨" detail="用乘坐耗时而不是轨道长度计费" checked={current.rails} onChange={x=>update('rails',x)}/>
             {current.rails&&<Toggle label="同时考虑下部空轨" detail="默认只启用上部空轨；打开后也比较下部换乘时间" checked={current.lowerRail} onChange={x=>update('lowerRail',x)}/>}
-            <Toggle label="采用待核对的连接" detail="电梯配对、部分层间落点及顶层撤离位置仅供参考" checked={current.allowReference} onChange={x=>update('allowReference',x)}/>
+            <Toggle label="采用待核对的连接" detail="电梯配对和部分层间落点仅供参考" checked={current.allowReference} onChange={x=>update('allowReference',x)}/>
           </details>
           {!run?<Button className="start" disabled={!data} onClick={start}>开始本局 <ArrowRight size={17}/></Button>:<div className="session-state"><span className="signal"/><span>局内状态已保存在本机</span></div>}
         </div>
@@ -145,7 +151,7 @@ function Navigator(){
         <div className="arena-head"><div className="arena-id"><Compass size={17}/><span>地形视图</span></div><div className="floors" role="group" aria-label="查看区域">{FLOORS.map((f)=><Button key={f} variant={f===floor?'outline':'ghost'} aria-pressed={f===floor} onClick={()=>changeFloor(f)}><b>{String(f).padStart(2,'0')}</b><span>{FLOOR_NAMES[f]}</span></Button>)}</div></div>
         <div className="map-frame">
           <div className="map-meta"><small>SECTOR / 0{floor}</small><strong>{FLOOR_NAMES[floor]}</strong><span>{run?.floor===floor?'当前所在区域':'地图预览'}</span></div>
-          {data?<TacticalMap data={data} floor={floor} view={view} route={route} color={color} roadColor={roadColor} selected={current.selected} origin={run?.origin} focus={focus} onView={setView} onPoint={p=>setFocus(p.node)}/>
+          {data?<TacticalMap data={data} floor={floor} view={view} route={route} color={color} roadColor={roadColor} roomNames={roomNames} selected={current.selected} origin={run?.origin} focus={focus} onView={setView} onPoint={highlightPoint}/>
             :<div className="map-loading">{loadError?<><TriangleAlert/>{loadError}<Button variant="outline" onClick={()=>{setLoadError('');setReload(x=>x+1)}}>重试</Button></>:<><LoaderCircle className="spin"/> 正在载入地图</>}</div>}
           <div className="map-controls">
             <Button size="icon" variant="outline" aria-label="放大地图" onClick={()=>setView(v=>({...v,zoom:Math.min(3,v.zoom+.23)}))}><Plus size={18}/></Button>
@@ -155,18 +161,20 @@ function Navigator(){
           {settings&&<section className="settings panel" aria-label="地图设置"><h2><Settings2 size={17}/> 显示设置</h2>
             <label>旋转角度 <output>{view.angle}°</output></label><Slider label="旋转角度" min={-180} max={180} step={1} value={[view.angle]} onValueChange={([angle])=>setView(v=>({...v,angle}))}/>
             <label>俯视倾斜 <output>{view.tilt}°</output></label><Slider label="俯视倾斜" min={0} max={67} step={1} value={[view.tilt]} onValueChange={([tilt])=>setView(v=>({...v,tilt}))}/>
+            <Toggle label="显示区域名称" detail="关闭后保留边界与编号" checked={roomNames} onChange={setRoomNames}/>
             <label className="color-choice">道路底色<input aria-label="道路底色" type="color" value={roadColor} onChange={e=>setRoadColor(e.target.value)}/></label>
             <label className="color-choice">路线颜色<input aria-label="路线颜色" type="color" value={color} onChange={e=>setColor(e.target.value)}/></label>
           </section>}
-          <div className="map-key"><span style={{'--swatch':color} as React.CSSProperties}>步行</span><span>电梯 / 空轨</span><span>出生点</span></div>
+          <div className="map-key"><span style={{'--swatch':color} as React.CSSProperties}>步行</span><span>电梯 / 空轨</span><span>出生点</span><span>区域边界</span></div>
         </div>
         <div className="map-footer"><span><Crosshair size={15}/> 拖动平移 · 滚动缩放</span>{run&&<Button variant="outline" onClick={()=>setArrival(floor)}><Flag size={16}/> 我已到达{FLOOR_NAMES[floor]}</Button>}</div>
         {arrival&&<div className="arrival"><strong>选择你在{FLOOR_NAMES[arrival]}的落点</strong><div><select aria-label="区域落点" defaultValue="" onChange={e=>{const p=points.get(e.target.value);if(p)arrive(p)}}><option value="" disabled>选择入口或附近区域</option>{arrivals?.map(p=><option key={p.id} value={p.id}>{p.label}</option>)}</select><Button variant="ghost" onClick={()=>setArrival(undefined)}>取消</Button></div></div>}
-        {floor!==3&&<section className="rooms">
-          <div className="rooms-title"><strong>探索区域</strong><span>{current.mode==='all'?'全图模式':current.selected.length+' 个自选'}</span></div>
+        {focusedPoint&&<section aria-label="地图点位详情" className="point-detail"><div><small>{numbers.has(focusedPoint.id)?'区域 '+numbers.get(focusedPoint.id):'地图点位'}</small><strong>{focusedPoint.label}</strong>{regionBounds?.length&&<small>{regionBounds.length} 段地形 · 高度 {Math.min(...regionBounds.map(s=>s[0]/1.5)).toFixed(1)}–{Math.max(...regionBounds.map(s=>s[1]/1.5)).toFixed(1)}</small>}</div>{focusedPoint.kind==='room'&&floor!==3&&current.mode==='selected'&&<Button variant="outline" onClick={()=>togglePoint(focusedPoint)}>{current.selected.includes(focusedPoint.id)?'移出本局':'加入本局'}</Button>}<Button variant="ghost" size="icon" aria-label="关闭点位详情" onClick={()=>{setFocusedPoint(undefined);setFocus(undefined)}}>×</Button></section>}
+        <section className="rooms">
+          <div className="rooms-title"><strong>{floor===3?'庄园区域':'探索区域'}</strong><span>{floor===3?'仅查看 · '+floorRooms.length+' 区域':current.mode==='all'?'全图模式':current.selected.length+' 个自选'}</span></div>
           <div className="room-tools"><input aria-label="搜索区域" placeholder="搜索区域" value={query} onChange={e=>setQuery(e.target.value)}/><div className="seg">{([['all','全部'],['loot','有箱'],['key','门禁']] as const).map(([k,n])=><Button key={k} variant={filter===k?'outline':'ghost'} aria-pressed={filter===k} onClick={()=>setFilter(k)}>{n}</Button>)}</div></div>
-          <div className="room-list">{visibleRooms.length?visibleRooms.map(p=><div className="room-row" key={p.id}><Checkbox id={'room-'+p.id} aria-label={p.label} disabled={current.mode==='all'} checked={current.mode==='all'||current.selected.includes(p.id)} onCheckedChange={()=>togglePoint(p)}/><label htmlFor={'room-'+p.id}>{p.label}</label><div>{p.key&&<span>门禁</span>}{p.loot&&<span>有箱</span>}</div></div>):<p className="muted">没有符合筛选的区域</p>}</div>
-        </section>}
+          <div className="room-list">{visibleRooms.length?visibleRooms.map(p=><div className="room-row" key={p.id}><span className="room-number">{numbers.get(p.id)}</span>{floor!==3&&<Checkbox id={'room-'+p.id} aria-label={p.label} disabled={current.mode==='all'} checked={current.mode==='all'||current.selected.includes(p.id)} onCheckedChange={()=>togglePoint(p)}/>}<button type="button" className="room-label" onClick={()=>highlightPoint(p)} aria-label={'定位'+p.label}>{p.label}</button><div>{p.key&&<span>门禁</span>}{p.loot&&<span>有箱</span>}</div></div>):<p className="muted">没有符合筛选的区域</p>}</div>
+        </section>
       </article>
       <aside className="route-panel panel" aria-label="路线指令">
         <div className="panel-title"><Flag size={19}/><div><small>ROUTE BRIEF</small><strong>路线指令</strong></div></div>
@@ -176,7 +184,7 @@ function Navigator(){
             <div className="stats"><div><small>移动耗时估算</small><strong>{planning?'…':route?secs(route.seconds):'—'}</strong></div><div><small>交通换乘</small><strong>{route?.transfers??'—'}</strong></div></div>
             {warning&&<div role="status" className="notice"><TriangleAlert size={17}/><span>{warning}</span></div>}
             {route?.legs.some(l=>l.reference)&&<div className="notice"><CircleHelp size={16}/><span>含待实机核对的参考连接。请以本局电梯落点、门禁与撤离提示为准。</span></div>}
-            {route?.legs.some(l=>l.mode==='finalLift')&&<p className="shortcut"><Zap size={15}/> 已比较 0 秒终局电梯与步行{route.savedSeconds>0?' · 估计省 '+secs(route.savedSeconds):''}</p>}
+            {route?.legs.some(l=>l.mode==='finalLift')&&<p className="shortcut"><Zap size={15}/> 已比较 0 秒顶层专用梯厅与步行{route.savedSeconds>0?' · 估计省 '+secs(route.savedSeconds):''}</p>}
             <div className="steps-title"><span>{FLOOR_NAMES[floor]}</span><span>{shift.length} 个步骤</span></div>
             <ol className="steps">{shift.map((t,i)=><li key={t.id}><span className="step-no">{i+1}</span><TravelIcon task={t}/><button type="button" className="step-label" onClick={()=>setFocus(t.node)}>{t.label}{t.detail&&<small>{t.detail}</small>}</button>{run.floor===floor&&['room','power','link'].includes(t.kind)&&<Button variant="ghost" aria-label={'完成'+t.label} onClick={()=>done(t)}>完成</Button>}{t.kind==='exit'&&run.floor===floor&&<Button variant="outline" onClick={finish}>已撤离</Button>}</li>)}</ol>
             {!shift.length&&!planning&&<p className="muted">本区域暂无规划步骤。</p>}

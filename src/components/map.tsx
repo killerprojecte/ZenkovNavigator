@@ -3,12 +3,16 @@ import type { MapData, Floor, Point, Route, Node } from '@/lib/types'
 
 export type MapView={angle:number,zoom:number,tilt:number,panX:number,panY:number}
 export const DEFAULT_VIEW:MapView={angle:-22,zoom:1,tilt:32,panX:0,panY:0}
-type Props={data:MapData,floor:Floor,view:MapView,route?:Route,color:string,roadColor:string,selected:string[],origin?:number,focus?:number,onView:(view:MapView)=>void,onPoint:(point:Point)=>void}
+type Props={data:MapData,floor:Floor,view:MapView,route?:Route,color:string,roadColor:string,roomNames:boolean,selected:string[],origin?:number,focus?:number,onView:(view:MapView)=>void,onPoint:(point:Point)=>void}
 const TAU=Math.PI*2
 export function TacticalMap(p:Props){
   const canvas=useRef<HTMLCanvasElement>(null),latest=useRef(p),frame=useRef(0),size=useRef([0,0]),project=useRef<(n:Node)=>[number,number]>(()=>[0,0])
   const visible=useMemo(()=>p.data.nodes.filter(n=>n[0]===p.floor),[p.data,p.floor])
-  const pins=useMemo(()=>p.data.points.filter(x=>x.floor===p.floor&&(x.kind==='spawn'||x.kind==='power'||x.kind==='exit'||x.kind==='portal'||x.kind==='room'&&p.selected.includes(x.id))),[p.data,p.floor,p.selected])
+  const pins=useMemo(()=>p.data.points.filter(x=>x.floor===p.floor&&['spawn','power','exit','portal','arrival'].includes(x.kind)),[p.data,p.floor])
+  const rooms=useMemo(()=>p.data.points.filter(x=>x.floor===p.floor&&x.kind==='room'),[p.data,p.floor])
+  const areas=useMemo(()=>(p.data.areas??[]).filter(x=>x.floor===p.floor),[p.data,p.floor])
+  const hitAreas=useRef<{point:Point;path:Path2D}[]>([])
+  const labels=useRef<{point:Point;left:number;top:number;width:number;height:number}[]>([])
   latest.current=p
   const render=useRef<()=>void>(()=>{})
   render.current=()=>{
@@ -46,6 +50,25 @@ export function TacticalMap(p:Props){
       ctx.fillStyle='rgb('+rgb.map(c=>Math.min(255,c+bright)).join(',')+')';ctx.fill(shape)
       if(!small){ctx.strokeStyle='#aaa0ff14';ctx.lineWidth=.35;ctx.stroke(shape)}
     }
+    const projectedAreas=areas.flatMap(a=>a.shapes.map(shape=>({id:a.id,shape,holes:a.holes}))).sort((a,b)=>a.shape[0]-b.shape[0])
+    const highlighted=new Set<string>(p.selected)
+    const byId=new Map(rooms.map(r=>[r.id,r]))
+    hitAreas.current=[]
+    for(const {id,shape,holes} of projectedAreas){
+      const [base,top,ring]=shape,area=new Path2D()
+      const trace=(coords:[number,number][])=>{
+        if(!coords.length)return
+        const points=coords.map(([x,z])=>flat(x,base+.35,z))
+        area.moveTo(...points[0]);for(const point of points.slice(1))area.lineTo(...point);area.closePath()
+      }
+      trace(ring);for(const [low,high,inner] of holes)if(low<=top&&high>=base)trace(inner)
+      const focused=byId.get(id)?.node===focus,selected=highlighted.has(id)
+      ctx.lineWidth=focused?1.65:selected?1.3:.85
+      ctx.strokeStyle=focused?'#e9ddff':selected?'#c4b5fda3':'#ad9df75e'
+      ctx.fillStyle=focused?'#d6c5ff28':selected?'#a78bfa22':'#a78bfa0c'
+      ctx.fill(area,'evenodd');ctx.stroke(area)
+      const point=byId.get(id);if(point)hitAreas.current.push({point,path:area})
+    }
     if(route){
       ctx.lineJoin='round';ctx.lineCap='round'
       const walking=new Path2D()
@@ -66,10 +89,38 @@ export function TacticalMap(p:Props){
     for(const x of pins){
       if(x.kind==='room'||x.node===origin)continue
       const active=origin===x.node||focus===x.node
-      pin(x.node,x.kind==='power'?'#fbbf24':x.kind==='exit'?'#fda4af':x.kind==='portal'?'#67e8f9':'#c4b5fd',
-          active?x.label:x.kind==='spawn' ? x.label.at(-1):undefined,active?6:4)
+      const namedAnchor=x.floor===3&&(x.kind==='arrival'||x.kind==='exit')
+      pin(x.node,x.kind==='arrival'?'#86efac':x.kind==='power'?'#fbbf24':x.kind==='exit'?'#fda4af':x.kind==='portal'?'#67e8f9':'#c4b5fd',
+          active||namedAnchor?x.label:x.kind==='spawn' ? x.label.at(-1):undefined,active||namedAnchor?6:4)
     }
-    for(const step of route?.tasks??[]){if(step.floor===p.floor&&step.kind==='room')pin(step.node,'#e2e8f0',focus===step.node?step.label:undefined,3.5)}
+    const labelRows:{point:Point;left:number;top:number;width:number;height:number}[]=[]
+    const traveled=new Set(route?.tasks.filter(t=>t.kind==='room'&&t.floor===p.floor).map(t=>t.id)??[])
+    const rows=rooms.map((point,i)=>({point,i,xy:project.current(data.nodes[point.node])}))
+    const occupancy:{left:number;top:number;width:number;height:number}[]=[]
+    const visibleName=(x:number,y:number,width:number,height:number)=>x>=6&&y>=8&&x+width<w-7&&y+height<h-35&&
+      !(x<115&&y<88)&&!(x+width>w-57&&y>h-190)&&
+      !occupancy.some(a=>x<a.left+a.width+2&&x+width+2>a.left&&y<a.top+a.height+3&&y+height+3>a.top)
+    for(const {point,i,xy:[x,y]} of rows.sort((a,b)=>Number(b.point.node===focus)-Number(a.point.node===focus)||Number(highlighted.has(b.point.id))-Number(highlighted.has(a.point.id))||a.xy[1]-b.xy[1])){
+      if(x<-4||y<-4||x>w+4||y>h+4)continue
+      const active=point.node===focus,selected=highlighted.has(point.id)||traveled.has(point.id)
+      const text=point.label, index=String(i+1).padStart(2,'0')
+      ctx.font='600 11px system-ui,sans-serif'
+      const textW=ctx.measureText(text).width+12,labelH=20
+      const anchors=[[x+9,y-11],[x-textW-9,y-11],[x+10,y-32],[x-textW-9,y+9],[x+10,y+9]]
+      const at=(p.roomNames||active)?anchors.find(([left,top])=>visibleName(left,top,textW,labelH)):undefined
+      pin(point.node,point.key?'#fcd99a':selected?'#e5d7ff':'#ae9ae7',undefined,active?5:3)
+      if(at){
+        const [left,top]=at;const box={point,left,top,width:textW,height:labelH}
+        occupancy.push(box);labelRows.push(box)
+        ctx.lineWidth=.7;ctx.strokeStyle='#d8c8ff7d';ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(left>x?left:left+textW,top+labelH/2);ctx.stroke()
+        ctx.fillStyle=active?'#54467d':'#17132bef';ctx.fillRect(left,top,textW,labelH)
+        ctx.strokeRect(left+.5,top+.5,textW-1,labelH-1)
+        ctx.font='600 11px system-ui,sans-serif';ctx.fillStyle='#fbf8ff';ctx.fillText(text,left+6,top+14)
+      }else{
+        ctx.font='700 9px system-ui,sans-serif';ctx.lineWidth=2.5;ctx.strokeStyle='#111027';ctx.strokeText(index,x+4,y-3);ctx.fillStyle='#dfd1ff';ctx.fillText(index,x+4,y-3)
+      }
+    }
+    labels.current=labelRows
     if(origin!==undefined&&data.nodes[origin]?.[0]===p.floor)pin(origin,'#86efac','当前',6)
     if(focus!==undefined&&data.nodes[focus]?.[0]===p.floor)pin(focus,color,undefined,7)
   }
@@ -87,11 +138,21 @@ export function TacticalMap(p:Props){
   const nearest=(x:number,y:number)=>{
     if(!canvas.current)return
     const b=canvas.current.getBoundingClientRect()
-    let d=17,winner:Point|undefined
-    for(const pin of pins){const [cx,cy]=project.current(p.data.nodes[pin.node]),n=Math.hypot(cx-(x-b.x),cy-(y-b.y));if(n<d){d=n;winner=pin}}
-    if(winner)p.onPoint(winner)
+    const bx=x-b.x,by=y-b.y
+    const clicked=labels.current.find(r=>bx>=r.left&&bx<=r.left+r.width&&by>=r.top&&by<=r.top+r.height)
+    if(clicked){p.onPoint(clicked.point);return}
+    let d=18,winner:Point|undefined
+    for(const pin of [...pins,...rooms]){const [cx,cy]=project.current(p.data.nodes[pin.node]),n=Math.hypot(cx-(x-b.x),cy-(y-b.y));if(n<d){d=n;winner=pin}}
+    if(winner){p.onPoint(winner);return}
+    const ctx=canvas.current.getContext('2d')
+    if(ctx){
+      ctx.save();ctx.resetTransform()
+      const hit=[...hitAreas.current].reverse().find(a=>ctx.isPointInPath(a.path,bx,by,'evenodd'))
+      ctx.restore()
+      if(hit)p.onPoint(hit.point)
+    }
   }
-  return <canvas ref={canvas} aria-label="可旋转的黑水基地地图。路线与节点也可在右侧列表操作。" role="img"
+  return <canvas ref={canvas} aria-label="可旋转的黑水基地地图，标有区域边界和编号。可通过区域列表查看完整名称。" role="img"
     onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,pointer:e.pointerId,view:p.view}}}
     onPointerMove={e=>{const d=drag.current;if(d&&e.pointerId===d.pointer)p.onView({...d.view,panX:d.view.panX+e.clientX-d.x,panY:d.view.panY+e.clientY-d.y})}}
     onPointerUp={e=>{const d=drag.current;drag.current=null;if(d&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<5)nearest(e.clientX,e.clientY)}}
