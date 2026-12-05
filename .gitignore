@@ -1,0 +1,11 @@
+node_modules/
+dist/
+target/
+src-tauri/gen/
+playwright-report/
+test-results/
+*.fbx
+*.glb
+*.blend
+.env*
+.DS_Store

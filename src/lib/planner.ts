@@ -1,0 +1,170 @@
+import { FLOOR_NAMES, powerBit } from './types'
+import type { Config, Exit, Floor, MapData, Point, Route, RouteLeg, Task } from './types'
+const SPEED = 5.2 // Display estimate, not measured in game.
+type Edge=RouteLeg&{requires?:number}
+type Search={legs:Edge[],seconds:number,power:number}
+type SearchOptions={floorMin:Floor,floorMax:Floor,transit?:boolean,force?:number}
+type Topology={graph:Edge[][],points:Map<string,Point>,bits:Uint8Array}
+type Entry=[number,number,number]
+class Heap {
+  rows:Entry[]=[]
+  before(a:Entry,b:Entry){return a[1]<b[1] || (a[1]===b[1] && a[2]<b[2])}
+  push(x:Entry){let i=this.rows.length;this.rows.push(x);while(i>0){const p=(i-1)>>1;if(!this.before(x,this.rows[p]))break;this.rows[i]=this.rows[p];i=p}this.rows[i]=x}
+  pop(){const root=this.rows[0],v=this.rows.pop();if(!v||!this.rows.length)return root;let i=0;while(i*2+1<this.rows.length){let k=i*2+1;if(k+1<this.rows.length&&this.before(this.rows[k+1],this.rows[k]))k++;if(!this.before(this.rows[k],v))break;this.rows[i]=this.rows[k];i=k}this.rows[i]=v;return root}
+}
+export function topology(map:MapData,c:Config):Topology {
+  const graph=map.nodes.map<Edge[]>(()=>[]), points=new Map(map.points.map(p=>[p.id,p])), bits=new Uint8Array(map.nodes.length)
+  for(const p of map.points)if(p.kind==='power')bits[p.node] |= powerBit(p.floor)
+  for(const [a,b] of map.walk){
+    const [,,ay]=map.nodes[a]; const [,,by]=map.nodes[b]
+    if(map.nodes[a][0]!==map.nodes[b][0])throw new Error('invalid walk floor')
+    const sec=Math.hypot(map.nodes[a][1]-map.nodes[b][1],(ay-by)/1.5,map.nodes[a][3]-map.nodes[b][3])/SPEED
+    graph[a].push({from:a,to:b,mode:'walk',sec});graph[b].push({from:b,to:a,mode:'walk',sec})
+  }
+  for(const [a,b,mode,sec,requires,label,both,reference] of map.links){
+    const x=points.get(a),y=points.get(b); if(!x||!y)throw new Error('unresolved transit')
+    if(sec<0)throw new Error('negative transit cost')
+    if((reference&&!c.allowReference)||(mode==='rail'&&(!c.rails||a.startsWith('rail02')&&!c.lowerRail))||(x.floor!==y.floor&&y.floor===3&&!c.topCard))continue
+    graph[x.node].push({from:x.node,to:y.node,mode,sec,requires,label,reference})
+    if(both)graph[y.node].push({from:y.node,to:x.node,mode,sec,requires,label,reference})
+  }
+  return {graph,points,bits}
+}
+export function shortest(map:MapData,t:Topology,origin:number,power:number,goals:Set<number>,options:SearchOptions):Search|null{
+  const n=map.nodes.length, states=n*8, times=new Float64Array(states).fill(Infinity), switches=new Int32Array(states).fill(2**30)
+  const parents=new Int32Array(states).fill(-1), links:(Edge|undefined)[]=new Array(states),heap=new Heap()
+  const seed=(power|t.bits[origin])*n+origin
+  times[seed]=0; switches[seed]=0; heap.push([seed,0,0])
+  while(heap.rows.length){
+    const [id,elapsed,hops]=heap.pop(), current=id%n, flags=Math.floor(id/n)
+    if(elapsed!==times[id]||hops!==switches[id])continue
+    if(goals.has(current)&&!( (options.force??0)&~flags )){
+      const legs:Edge[]=[]
+      for(let key=id;parents[key]>=0;key=parents[key])legs.push(links[key]!)
+      return {legs:legs.reverse(),seconds:elapsed,power:flags}
+    }
+    for(const edge of t.graph[current]){
+      const f=map.nodes[edge.to][0]
+      if(f<options.floorMin||f>options.floorMax||((edge.requires??0)&~flags)||options.transit===false&&edge.mode!=='walk')continue
+      const nextFlags=flags|t.bits[edge.to],next=nextFlags*n+edge.to,nextTime=elapsed+edge.sec,nextHops=hops+Number(edge.mode!=='walk')
+      if(nextTime>times[next] || nextTime===times[next]&&nextHops>=switches[next])continue
+      times[next]=nextTime; switches[next]=nextHops;parents[next]=id;links[next]=edge;heap.push([next,nextTime,nextHops])
+    }
+  }
+  return null
+}
+export function routeTargets(map:MapData,c:Config){
+  const chosen=new Set(c.selected)
+  return map.points.filter(p=>p.kind==='room'&&(p.floor===3?c.top&&(c.topMode==='all'||p.loot===true):c.mode==='all'||chosen.has(p.id)))
+}
+export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited:string[]=[]):Route{
+  const t=topology(map,c), starting=t.points.get(c.spawn), completed=new Set(visited)
+  let at=origin??starting?.node??0;const floor=map.nodes[at][0], maxFloor=c.top?3:2
+  const route:Route={legs:[],tasks:[],seconds:0,walking:0,transfers:0,savedSeconds:0,unreachable:[],optimalOrder:false,power:startPower}
+  const append=(s:Search)=>{
+    for(let i=0;i+1<s.legs.length;i++){
+      const a=s.legs[i],b=s.legs[i+1]
+      if(a.mode!=='finalLift'||b.mode!=='finalLift'||a.from===b.to)continue
+      const f=map.nodes[a.from][0]
+      const walking=shortest(map,t,a.from,route.power,new Set([b.to]),{floorMin:f,floorMax:f,transit:false})
+      if(walking&&walking.seconds>a.sec+b.sec)route.savedSeconds+=walking.seconds-a.sec-b.sec
+    }
+    for(const leg of s.legs){
+      if(leg.mode!=='walk'){
+        const f=map.nodes[leg.from][0], dest=map.nodes[leg.to][0]
+        route.tasks.push({id:'leg:'+route.legs.length,label:leg.label??'乘坐交通工具',kind:'link',floor:f,node:leg.from,mode:leg.mode,detail:leg.reference?'参考连接：端点尚未实机核对':leg.mode==='finalLift'?'0 秒传送':undefined})
+        if(f!==dest)route.tasks.push({id:'arrive:'+leg.to,label:'到达'+FLOOR_NAMES[dest],kind:'arrive',floor:dest,node:leg.to})
+        route.transfers++
+      } else route.walking+=leg.sec
+      const unlocked=t.bits[leg.to]&~route.power
+      if(unlocked){
+        const p=map.points.find(p=>p.kind==='power'&&p.node===leg.to)
+        if(p)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'power',label:'开启'+FLOOR_NAMES[p.floor]+'总控电闸'})
+        route.power|=unlocked
+      }
+      route.legs.push(leg)
+    }
+    route.seconds+=s.seconds;route.power=s.power;at=s.legs.at(-1)?.to??at
+  }
+  if(t.bits[at]&~route.power){
+    const p=map.points.find(p=>p.kind==='power'&&p.node===at)
+    if(p)route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'power',label:'开启'+FLOOR_NAMES[p.floor]+'总控电闸'})
+    route.power|=t.bits[at]
+  }
+  const objective:Exit=c.top?'top':c.exit
+  const exits=map.points.filter(p=>p.kind==='exit'&&p.exit===objective&&p.floor>=floor&&(!p.approx||c.allowReference))
+  const targets=routeTargets(map,c).filter(p=>p.floor>=floor&&!completed.has(p.id))
+  const powerRequired=floor===1?powerBit(1):0
+  const finishGoals=new Set(exits.map(p=>p.node))
+  const visit=(p:Point,s:Search)=>{
+    append(s)
+    route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',label:p.label})
+  }
+  const endAt=(s:Search)=>{
+    append(s);route.exit=exits.find(p=>p.node===at)
+    if(route.exit)route.tasks.push({id:route.exit.id,node:at,floor:route.exit.floor,kind:'exit',label:route.exit.label,detail:objective==='final'?'单向裂隙：进入即离开本地图，不能借此返回':undefined})
+  }
+  // For small waypoint sets, optimize the destination too rather than first
+  // visiting the nearest room and discovering an expensive last leg. The bitset
+  // state includes switch progress; an unpowered entry cannot become a shortcut.
+  if(targets.length>0 && targets.length<=5 && finishGoals.size){
+    type Order={steps:{goal:Point,path:Search}[],finish:Search,seconds:number}
+    const full=(1<<targets.length)-1, routes=new Map<string,Search|null>(), memo=new Map<string,Order|null>()
+    const go=(from:number,flags:number,goal:number,required:number)=>{
+      const key=[from,flags,goal,required].join(':')
+      if(!routes.has(key)){
+        const f=map.nodes[from][0]
+        routes.set(key,shortest(map,t,from,flags,goal<0?finishGoals:new Set([targets[goal].node]),{floorMin:f,floorMax:goal<0?maxFloor:targets[goal].floor,force:required}))
+      }
+      return routes.get(key)??null
+    }
+    const solve=(from:number,flags:number,seen:number):Order|null=>{
+      const key=[from,flags,seen].join(':')
+      if(memo.has(key))return memo.get(key)??null
+      if(seen===full){
+        const finish=go(from,flags,-1,powerRequired)
+        return finish?{steps:[],finish,seconds:finish.seconds}:null
+      }
+      const f=Math.min(...targets.filter((_,i)=>!(seen&(1<<i))).map(p=>p.floor))
+      let best:Order|null=null
+      for(let i=0;i<targets.length;i++){
+        const goal=targets[i]
+        if(seen&(1<<i)||goal.floor!==f)continue
+        const path=go(from,flags,i,0);if(!path)continue
+        const tail=solve(goal.node,path.power,seen|(1<<i));if(!tail)continue
+        const seconds=path.seconds+tail.seconds
+        if(!best||seconds<best.seconds)best={steps:[{goal,path},...tail.steps],finish:tail.finish,seconds}
+      }
+      memo.set(key,best);return best
+    }
+    const chosen=solve(at,route.power,0)
+    if(chosen){
+      for(const {goal,path} of chosen.steps)visit(goal,path)
+      endAt(chosen.finish);route.optimalOrder=true
+      return route
+    }
+  }
+  // Nearest reachable objective by actual network time, not straight-line distance.
+  // Process region objectives before leaving that region, without returning to an earlier region.
+  for(let raw=floor;raw<=maxFloor;raw++){
+    const f=raw as Floor, todo=targets.filter(p=>p.floor===f)
+    if(!todo.length)continue
+    while(todo.length){
+      const candidates=new Set(todo.map(p=>p.node))
+      const got=shortest(map,t,at,route.power,candidates,{floorMin:map.nodes[at][0],floorMax:f})
+      if(!got){route.unreachable.push(...todo);break}
+      append(got)
+      for(let i=todo.length-1;i>=0;i--)if(todo[i].node===at){
+        const p=todo[i];route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',label:p.label});todo.splice(i,1)
+      }
+    }
+  }
+  const active=map.nodes[at][0]
+  const got=shortest(map,t,at,route.power,finishGoals,{floorMin:active,floorMax:maxFloor,force:powerRequired})
+  if(got){endAt(got)} else if(powerRequired&&!(route.power&powerRequired)&&active===1){
+    const p=map.points.find(p=>p.kind==='power'&&p.floor===1)
+    if(p){const s=shortest(map,t,at,route.power,new Set([p.node]),{floorMin:1,floorMax:1});if(s)append(s);else route.unreachable.push(p)}
+  }
+  route.optimalOrder=targets.length<=1
+  return route
+}

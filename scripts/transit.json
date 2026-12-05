@@ -1,0 +1,28 @@
+{
+  "anchors": [
+    ["hall", "专用梯厅传送落点（参考位置）", 2, -10.3, 489.45, -45, "transit"],
+    ["lab-arrival", "实验层安保中心入口（待核对）", 2, -1.3, 455, -11.1, "arrival"],
+    ["manor-arrival", "庄园花园入口（待核对）", 3, 4, 1131, 45, "arrival"],
+    ["manor-exit", "庄园出口走廊（撤离候选）", 3, 8, 1137.25, -65, "exit", "top"],
+    ["rail01-a", "上部空轨 · 研究区站", 2, 123.57, 474.5, 114.93, "rail"],
+    ["rail01-b", "上部空轨 · 供电区站", 2, 7.05, 474.5, 193.35, "rail"],
+    ["rail02-a", "下部空轨 · 安保区站", 2, -79.81, 460, 28.65, "rail"],
+    ["rail02-b", "下部空轨 · 样本区站", 2, -52.05, 470.5, 120.73, "rail"]
+  ],
+  "links": [
+    ["Lv1_Elevator_Left","Lv1_Core_Rooms_ElevatorArea","lift",7,0,"左侧电梯 → 枢纽上层",true,true],
+    ["Lv1_Elevator_Right","Lv1_Core_ElevatorArea","lift",7,0,"右侧电梯 → 枢纽梯厅",true,true],
+    ["Lv1_Core_Rooms_ElevatorArea","lab-arrival","lift",8,1,"层间电梯 → 实验层",false,true],
+    ["173200096:203","hall","finalLift",0,2,"研究区入口 → 终局梯厅",false,false],
+    ["173200099:203","hall","finalLift",0,2,"供电中心入口 → 终局梯厅",false,false],
+    ["hall","173200096:203","finalLift",0,2,"终局梯厅 → 研究区入口",false,false],
+    ["hall","173200099:203","finalLift",0,2,"终局梯厅 → 供电中心入口",false,false],
+    ["173200257:201","manor-arrival","lift",8,2,"顶层专用电梯 → 阿塔庄园（需卡）",false,true],
+    ["Lv3_BossRoom","Lv3_MemoryCenter","lift",7,0,"首领区 → 记忆中心",true,true],
+    ["rail01-a","rail01-b","rail",9,0,"乘上部空轨",true,true],
+    ["rail02-a","rail02-b","rail",16,0,"乘下部空轨",true,true],
+    ["Lv2_Prison_AreaOutside_05","Lv2_Prison_Area_01","lift",12,0,"安保中心 → 样本收押区下段",true,true],
+    ["Lv2_Prison_Area_01","Lv2_Prison_Area_04","lift",8,0,"样本收押区层间连接",true,true],
+    ["Lv2_Prison_Area_04","Lv2_ExperimentalArea_02","lift",14,0,"样本收押区 → 研究区层间连接",true,true]
+  ]
+}

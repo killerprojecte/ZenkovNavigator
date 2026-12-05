@@ -1,0 +1,90 @@
+import { readFileSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { describe, expect, it } from 'vitest'
+import type { Config, MapData } from './types'
+import { planRun, routeTargets, shortest, topology } from './planner'
+
+const data:MapData=JSON.parse(gunzipSync(readFileSync(new URL('../../public/data/darkwater.mapdata',import.meta.url))).toString())
+const initial:Config={spawn:'spawn:173201202',mode:'selected',selected:[],top:false,topMode:'loot',exit:'final',allowReference:true,rails:true,lowerRail:false,topCard:false}
+describe('Darkwater actual mapped surface',()=>{
+  it('keeps all three floors and five separate anchors; walking edges do not teleport',()=>{
+    expect(new Set(data.nodes.map(n=>n[0]))).toEqual(new Set([1,2,3]))
+    expect(data.points.filter(p=>p.kind==='spawn')).toHaveLength(5)
+    for(const [a,b] of data.walk){
+      if(data.nodes[a][0]!==data.nodes[b][0]||Math.abs(data.nodes[a][2]-data.nodes[b][2])>2.31)throw Error('invented walking transition')
+    }
+  })
+  for(const spawn of data.points.filter(p=>p.kind==='spawn')) for(const exit of ['final','monster'] as const){
+    it(`${spawn.label}: ${exit} with the required 1F switch`,()=>{
+      const route=planRun(data,{...initial,spawn:spawn.id,exit})
+      expect(route.exit?.exit).toBe(exit)
+      expect(route.tasks.findIndex(t=>t.kind==='power'&&t.floor===1)).toBeGreaterThanOrEqual(0)
+      expect(route.tasks.at(-1)?.kind).toBe('exit')
+      if(exit==='final')expect(route.legs.some(l=>l.mode==='finalLift'&&l.sec===0)).toBe(true)
+      else expect(route.legs.some(l=>l.mode==='finalLift')).toBe(false)
+    })
+  }
+  it('automatically uses only the top exit when selected, and checks the top card',()=>{
+    const noCard=planRun(data,{...initial,top:true})
+    const top=planRun(data,{...initial,top:true,topCard:true})
+    expect(noCard.exit).toBeUndefined()
+    expect(top.exit?.exit).toBe('top')
+    expect(top.tasks.some(t=>t.kind==='arrive'&&t.floor===3)).toBe(true)
+    expect(top.unreachable).toHaveLength(0)
+  })
+  it('filters top rooms by automatic mode, not by manual selection',()=>{
+    const top=routeTargets(data,{...initial,top:true,selected:['Lv3_Pipe']})
+    expect(top.every(p=>p.floor===3&&p.loot)).toBe(true)
+    expect(top.some(p=>p.id==='Lv3_Pipe')).toBe(false)
+    expect(routeTargets(data,{...initial,selected:['Lv3_Pipe']})).toHaveLength(0)
+  })
+  it('does not permit a no-evidence cross-floor edge in strict mode',()=>{
+    const route=planRun(data,{...initial,allowReference:false})
+    expect(route.legs.every(l=>!l.reference)).toBe(true)
+    expect(route.exit).toBeUndefined()
+  })
+})
+describe('time costs and directional reachability',()=>{
+  const sample:MapData={version:'test',cell:1,
+    nodes:[[2,0,0,0],[2,50,0,0],[2,25,99,0],[2,51,0,0],[2,10,0,0]],
+    walk:[[0,1],[1,3],[0,4],[4,1]],
+    points:[{id:'a',label:'入口 A',floor:2,node:0,kind:'portal',offset:0},{id:'b',label:'入口 B',floor:2,node:1,kind:'portal',offset:0},
+      {id:'h',label:'梯厅',floor:2,node:2,kind:'transit',offset:0},{id:'m',label:'撤离',floor:2,node:3,kind:'exit',offset:0,exit:'monster'},
+      {id:'rail',label:'空轨',floor:2,node:4,kind:'rail',offset:0}],
+    links:[['a','h','finalLift',0,2,'进梯厅',false,false],['h','b','finalLift',0,2,'借出口',false,false],['a','rail','rail',13,0,'备选空轨',true,false]]
+  }
+  it('recommends A → hall → B over walking when powered, never assumes the reverse',()=>{
+    const t=topology(sample,initial)
+    const a=shortest(sample,t,0,2,new Set([3]),{floorMin:2,floorMax:2})!
+    expect(a.legs.map(l=>l.mode)).toEqual(['finalLift','finalLift','walk'])
+    expect(a.seconds).toBeCloseTo(1/5.2)
+    const reverse=shortest(sample,t,3,2,new Set([0]),{floorMin:2,floorMax:2})!
+    expect(reverse.legs.every(l=>l.mode==='walk')).toBe(true)
+    const noPower=shortest(sample,t,0,0,new Set([3]),{floorMin:2,floorMax:2})!
+    expect(noPower.legs.every(l=>l.mode==='walk')).toBe(true)
+    expect(planRun(sample,{...initial,exit:'monster'},0,2).savedSeconds).toBeCloseTo(50/5.2)
+  })
+  it('chooses rail by elapsed time, not length',()=>{
+    const fast:MapData={...sample,links:[...sample.links,["a","b","rail",1.2,0,"快速空轨",false,false]]}
+    const a=shortest(fast,topology(fast,initial),0,0,new Set([1]),{floorMin:2,floorMax:2})!
+    expect(a.legs[0].mode).toBe('rail')
+    expect(a.seconds).toBe(1.2)
+    const b=shortest(fast,topology(fast,{...initial,rails:false}),0,0,new Set([1]),{floorMin:2,floorMax:2})!
+    expect(b.seconds).toBeCloseTo(50/5.2)
+  })
+})
+
+it('orders small selections against the total evacuation cost rather than visiting the nearest room first',()=>{
+  const fixture:MapData={
+    version:'test',cell:1,nodes:[[2,0,0,0],[2,0,0,1],[2,6,0,0],[2,0,0,2]],
+    walk:[[0,1],[0,2],[1,2],[1,3]],links:[],
+    points:[
+      {id:'near',label:'近房',floor:2,node:1,kind:'room',offset:0},
+      {id:'far',label:'远房',floor:2,node:2,kind:'room',offset:0},
+      {id:'end',label:'近房旁出口',floor:2,node:3,kind:'exit',exit:'monster',offset:0}
+    ]
+  }
+  const r=planRun(fixture,{...initial,exit:'monster',selected:['near','far']},0,1)
+  expect(r.tasks.map(t=>t.id)).toEqual(['far','near','end'])
+  expect(r.seconds).toBeLessThan((1+2*Math.hypot(6,1)+1)/5.2)
+})

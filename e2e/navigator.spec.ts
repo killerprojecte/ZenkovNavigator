@@ -1,0 +1,78 @@
+import { expect, test } from '@playwright/test'
+
+test('desktop: runs, locks Manor exit, changes view and local arrival, opens popup',async({page})=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message))
+  await page.setViewportSize({width:1440,height:1040})
+  await page.goto('/')
+  await expect(page.getByRole('button',{name:'开始本局'})).toBeEnabled()
+  await page.getByRole('button',{name:'地图显示设置'}).click()
+  const slider=page.getByRole('slider',{name:'旋转角度'});await slider.focus();await slider.press('ArrowRight')
+  await expect(slider).toHaveAttribute('aria-valuenow','-21')
+  await page.getByRole('button',{name:'地图显示设置'}).click()
+  await page.getByRole('button',{name:'出生点 3'}).click()
+  await page.getByRole('button',{name:'有箱',exact:true}).click()
+  await page.getByRole('checkbox').first().click()
+  await page.getByRole('button',{name:'开始本局'}).click()
+  await expect(page.getByText(/已比较 0 秒终局电梯/)).toBeVisible()
+  await expect(page.getByRole('article',{name:'地图视口'})).toBeVisible()
+  const popupPromise=page.waitForEvent('popup')
+  await page.getByRole('button',{name:'路线小窗'}).click()
+  const popup=await popupPromise
+  await expect(popup.getByRole('main')).toContainText('能源层')
+  await expect(popup.getByRole('button',{name:'关闭小窗'})).toBeVisible()
+  await popup.setViewportSize({width:390,height:355})
+  await popup.screenshot({path:'test-results/route-window.png'})
+  await popup.close()
+  await page.screenshot({path:'test-results/desktop-1440.png',fullPage:true})
+  await page.getByRole('switch',{name:'前往顶层'}).click()
+  await expect(page.getByText('已选前往顶层，撤离方式自动锁定')).toBeVisible()
+  await expect(page.getByRole('radio',{name:/怪物撤离/})).toHaveCount(0)
+  await page.getByRole('button',{name:/03 阿塔庄园/}).click()
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.getByRole('button',{name:'我已到达阿塔庄园'}).click()
+  await page.getByRole('combobox',{name:'区域落点'}).selectOption('manor-arrival')
+  await expect(page.getByText('当前所在区域')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText(/进行中/)).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('mobile: no horizontal overflow, node filter and fixed top exit',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/')
+  await expect(page.getByRole('button',{name:'开始本局'})).toBeEnabled()
+  await page.getByRole('button',{name:'门禁',exact:true}).click()
+  await expect(page.getByRole('checkbox').first()).toBeVisible()
+  await page.getByRole('checkbox').first().click()
+  await page.getByRole('switch',{name:'前往顶层'}).click()
+  await expect(page.getByRole('button',{name:'顶层有箱区域'})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390)
+  await page.screenshot({path:'test-results/mobile-390.png',fullPage:true})
+})
+
+test('works offline after the service worker completes first installation',async({page,context})=>{
+  await page.goto('/')
+  await expect(page.getByRole('button',{name:'开始本局'})).toBeEnabled()
+  await page.evaluate(()=>navigator.serviceWorker.ready)
+  await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller))
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.getByRole('button',{name:'开始本局'})).toBeEnabled()
+})
+
+test('no animation loop repaints the idle map',async({page})=>{
+  await page.addInitScript(()=>{
+    const ctx=CanvasRenderingContext2D.prototype,clear=ctx.clearRect
+    let count=0
+    Object.defineProperty(window,'__zenkovPaintCount',{get:()=>count})
+    ctx.clearRect=function(...args){count++;return clear.apply(this,args)}
+  })
+  await page.goto('/')
+  await expect(page.getByRole('button',{name:'开始本局'})).toBeEnabled()
+  const paints=()=>page.evaluate(()=>(window as Window&{__zenkovPaintCount:number}).__zenkovPaintCount)
+  await expect.poll(paints).toBeGreaterThan(0)
+  await page.waitForTimeout(200)
+  const before=await paints()
+  await page.waitForTimeout(650)
+  expect(await paints()).toBe(before)
+})
