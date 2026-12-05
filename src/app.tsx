@@ -14,6 +14,7 @@ import { numberedTasks, routeOutline, ROUTE_COLORS, segmentColor } from '@/lib/r
 import { FLOOR_NAMES, FLOORS, powerBit } from '@/lib/types'
 import type { Config, Floor, MapData, Point, Route, Task } from '@/lib/types'
 import { isTauri, invoke } from '@tauri-apps/api/core'
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow'
 import { listen, emit } from '@tauri-apps/api/event'
 
 const DEFAULT:Config={spawn:'spawn:173201202',mode:'selected',selected:[],top:false,topMode:'loot',exit:'final',allowReference:true,rails:true,lowerRail:false,topCard:false}
@@ -121,7 +122,7 @@ function Overlay(){
     </div>
   </main>
 }
-export function App(){return new URLSearchParams(location.search).has('overlay')?<Overlay/>:<Navigator/>}
+export function App(){return (isTauri()?getCurrentWebviewWindow().label==='route-overlay':new URLSearchParams(location.search).has('overlay'))?<Overlay/>:<Navigator/>}
 function Navigator(){
   const {data,error,retry}=useMap()
   const [run,setRun]=useState<Run|undefined>(()=>read(SESSION,undefined))
@@ -201,11 +202,33 @@ function Navigator(){
     setRun({...run,origin:node,floor:f,power:t.kind==='power'?run.power|powerBit(t.floor):run.power,visited:t.kind==='room'?[...new Set([...run.visited,t.id])]:run.visited})
     changeFloor(f);setFocus(node)
   }
+  const popup=useRef<Window|null>(null)
+  const [overlayOpen,setOverlayOpen]=useState(false)
+  const [overlayBusy,setOverlayBusy]=useState(false)
+  useEffect(()=>{
+    if(isTauri()){
+      const unlisten=listen('zenkov-overlay-closed',()=>setOverlayOpen(false))
+      return()=>{void unlisten.then(f=>f()).catch(()=>{})}
+    }
+    const sync=()=>{if(popup.current?.closed){popup.current=null;setOverlayOpen(false)}}
+    const close=()=>popup.current?.close()
+    addEventListener('focus',sync);addEventListener('pagehide',close)
+    return()=>{removeEventListener('focus',sync);removeEventListener('pagehide',close);close()}
+  },[])
   async function openOverlay(){
     setOverlayError('')
-    if(isTauri()){try{await invoke('open_overlay')}catch{setOverlayError('路线小窗未能打开')}return}
+    if(isTauri()){
+      setOverlayBusy(true)
+      try{await invoke(overlayOpen?'close_overlay':'open_overlay');setOverlayOpen(!overlayOpen)}
+      catch{setOverlayError(overlayOpen?'未能收起小窗。请用小窗标题栏关闭。':'路线小窗未能打开')}
+      finally{setOverlayBusy(false)}
+      return
+    }
+    if(popup.current&&!popup.current.closed){popup.current.close();popup.current=null;setOverlayOpen(false);return}
     const url=new URL(location.href);url.search='?overlay=1'
-    if(!window.open(url,'zenkov-overlay','popup,width=410,height=410'))setOverlayError('浏览器拦截了小窗，请允许此页面弹出窗口。')
+    popup.current=window.open(url,'zenkov-overlay','popup,width=410,height=410')
+    if(!popup.current){setOverlayError('浏览器拦截了小窗，请允许此页面弹出窗口。');return}
+    setOverlayOpen(true)
   }
   const onPoint=(p:Point)=>{
     setFocus(p.node)
@@ -223,7 +246,7 @@ function Navigator(){
     <header className="flex min-h-16 items-center justify-between gap-2 border-b">
       <div className="flex min-w-0 items-center gap-2.5"><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Layers className="size-5"/></span><div><strong className="block truncate text-sm sm:text-base">Zenkov Navigator</strong><span className="block text-xs text-muted-foreground">绝区零 · 黑水基地</span></div></div>
       <div className="flex items-center gap-1 sm:gap-2">
-        {!nativeMobile()&&<Button variant="outline" className="h-10" onClick={()=>void openOverlay()}><PanelTopOpen/>路线小窗</Button>}
+        {!nativeMobile()&&<Button variant="outline" className="h-10" disabled={overlayBusy} onClick={()=>void openOverlay()}><PanelTopOpen/>{overlayOpen?'收起小窗':'路线小窗'}</Button>}
         <Button variant={settings?'secondary':'ghost'} size="icon-lg" aria-label="地图显示设置" aria-expanded={settings} onClick={()=>setSettings(x=>!x)}><Settings2/></Button>
       </div>
     </header>

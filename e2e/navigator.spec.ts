@@ -322,3 +322,22 @@ test('recovers the game minimap heading from old settings on all floors and keep
   expect(await colors()).toBeGreaterThan(1)
   await page.screenshot({path:'test-results/desktop-route-dark.png',fullPage:true,animations:'disabled'})
 })
+
+test('main window can close the route popup and leaving the main page closes it',async({page})=>{
+  await page.goto('/')
+  const open=page.getByRole('button',{name:'路线小窗',exact:true})
+  const first=page.waitForEvent('popup')
+  await open.click()
+  const pop=await first
+  await expect(pop.getByRole('button',{name:'关闭小窗'})).toBeVisible()
+  const close=pop.waitForEvent('close')
+  await page.getByRole('button',{name:'收起小窗'}).click()
+  await close
+  const second=page.waitForEvent('popup')
+  await open.click()
+  const other=await second
+  await expect(other.getByRole('button',{name:'关闭小窗'})).toBeVisible()
+  const closed=other.waitForEvent('close')
+  await page.reload()
+  await closed
+})
