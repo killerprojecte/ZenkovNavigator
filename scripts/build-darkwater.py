@@ -99,7 +99,10 @@ def contains(s,x,y,z):
         if (a[1]>z)!=(b[1]>z) and x < a[0]+(b[0]-a[0])*(z-a[1])/(b[1]-a[1]): inside=not inside
         a=b
     return inside
-points=read('pois.json')['points']; rooms=read('regions.json')['rooms']; layers=read('minimap.json')['layers']
+points=read('pois.json')['points']
+key_rooms=transit['keyRooms']; used_readers=set(key_rooms.values())
+poi_by_id={p['id']:p for p in points}
+rooms=read('regions.json')['rooms']; layers=read('minimap.json')['layers']
 def layer_for(p):
     x,y,z=(p['world'][a] for a in 'xyz')
     return next((l for l in layers if l['minY']<=y<=l['maxY'] and abs(x-l['centerX'])*2*l['scale']<=l['width'] and abs(z-l['centerZ'])*2*l['scale']<=l['height']),None)
@@ -118,7 +121,9 @@ for p in points:
     classif= None
     if id=='173200098:201':kind, classif='exit','final'
     if kind=='exit' and '奇遇' in p['name']:classif='monster'
-    if p.get('doorSubtype')=='reader':kind='card'
+    if p.get('doorSubtype')=='reader':
+        if id in used_readers:continue
+        kind='card'
     attrs={} if classif is None else {'exit':classif}
     record(id,p['name'],f,*(p['world'][a] for a in 'xyz'),kind,**attrs)
 
@@ -128,7 +133,6 @@ for r in rooms:
     # Mark only presence, not container positions or counts.
     samples=[p for p in points if p['kind'] in ('container','door') and any(contains(s,**p['world']) for s in r['shapes'])]
     loot=any(p['kind']=='container' for p in samples)
-    key=any(p.get('doorSubtype') in ('reader','keyed') for p in samples)
     shape=r['shapes'][0]
     x=sum(p[0] for p in shape['ring'])/len(shape['ring'])
     z=sum(p[1] for p in shape['ring'])/len(shape['ring'])
@@ -136,7 +140,7 @@ for r in rooms:
     if ref:
         x,y,z=map(ref['world'].get,'xyz')
     else:y=shape['base']+.4
-    record(r['id'],r['zh'],f,x,y,z,'room',loot=loot,key=key)
+    record(r['id'],r['zh'],f,x,y,z,'room',loot=loot)
     def prism(shape):
         return [round(shape['base']*1.5,2),round(shape['top']*1.5,2),
                 [[round(-x,2),round(z,2)] for x,z in shape['ring']]]
@@ -173,7 +177,7 @@ for old,n,pid,group in groups:
         f,x,y,z=nodes[i]
         grid_groups[f,round(x/STEP),round(z/STEP)].append((i,pid))
 for p in points:
-    if p['kind']!='container' and p.get('doorSubtype')!='keyed':continue
+    if p['kind']!='container':continue
     f=(layer_for(p) or {}).get('group',p.get('floor'))
     pt=p['world']; x,y,z=-pt['x'],pt['y']*1.5,pt['z']
     best=None
@@ -185,16 +189,23 @@ for p in points:
     if best:assignment[best[2]].append((*best[:2],p))
 for old,n,pid,group in groups:
     loot=sorted((d,i) for d,i,p in assignment[pid] if p['kind']=='container')
-    # A reader pin is not itself proof that the room on its public side
-    # needs a card. Only keyed doors contribute to a split child's badge.
-    key=any(p.get('doorSubtype')=='keyed' for _,_,p in assignment[pid])
     preferred=loot[0][1] if loot else (old['node'] if old['node'] in group else None)
     if preferred is None:
         center=[sum(nodes[i][k] for i in group)/len(group) for k in (1,2,3)]
         preferred=min(group,key=lambda i:math.dist(nodes[i][1:],center))
-    replacements.append(dict(old,id=pid,node=preferred,loot=bool(loot),key=key or n==0 and old['key'],
+    replacements.append(dict(old,id=pid,node=preferred,loot=bool(loot),
                              label=old['label']+(f' · {n+1}' if n else ''),offset=0 if preferred!=old['node'] else old['offset']))
 records=[r for r in records if r['kind']!='room']+replacements
+# One visible pin per authored card room. Its marker sits at the actual
+# reader, while selection and navigation target the room behind it.
+for id,reader in key_rooms.items():
+    room=next(p for p in replacements if p['id']==id and p['kind']=='room')
+    w=poi_by_id[reader]['world']
+    floor_node,_=attach(room['floor'],w['x'],w['y'],w['z'])
+    room.update(key=True,marker=[-w['x'],nodes[floor_node][2],w['z']])
+# The authored front gate still exists for routing but has no second card pin.
+next(p for p in records if p['id']=='manor-garden-front')['kind']='transit'
+
 for l in links:
     l[0]='transfer:'+l[0] if l[0] in authored else l[0]
     l[1]='transfer:'+l[1] if l[1] in authored else l[1]

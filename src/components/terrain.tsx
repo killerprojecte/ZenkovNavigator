@@ -11,28 +11,29 @@ const vertex=`
 attribute vec3 position, color;
 uniform vec4 bearing;
 uniform vec3 origin;
-uniform vec2 scale, screen;
+uniform vec2 scale;
 varying vec3 tint;
-varying float height;
+varying highp float height;
 void main() {
   vec3 p = position;
   p.y -= origin.z;
-  float x = p.z*bearing.x-p.x*bearing.y;
+  float x = p.x*bearing.y-p.z*bearing.x;
   float axis = p.z*bearing.y+p.x*bearing.x;
   float y = axis*bearing.z-p.y*bearing.w;
   float depth = axis*bearing.w+p.y*bearing.z;
-  gl_Position = vec4((x-origin.x)*scale.x+screen.x, -(y-origin.y)*scale.y+screen.y, -depth*.001, 1.);
+  gl_Position = vec4((x-origin.x)*scale.x, -(y-origin.y)*scale.y, -depth*.001, 1.);
   tint = color;
   height = p.y;
 }`
 const fragment=`precision mediump float;
 varying vec3 tint;
-varying float height;
-uniform float alpha, ceiling;
+varying highp float height;
+uniform float alpha;
+uniform highp float ceiling;
 void main() { if(height > ceiling) discard; gl_FragColor=vec4(tint,alpha); }`
 
 function rgb(hex:string):V {return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255) as V}
-function terrainRows(meshes:Terrain[],lower:boolean,split:boolean,base:V){
+function terrainRows(meshes:Terrain[],lower:boolean,split:boolean,base:V,dark:boolean){
   const vertices:number[]=[]
   for(const mesh of meshes)for(const tri of mesh.triangles){
     const [a,b,c]=tri.map(i=>mesh.positions[i])
@@ -42,9 +43,11 @@ function terrainRows(meshes:Terrain[],lower:boolean,split:boolean,base:V){
     const len=Math.hypot(nx,ny,nz)
     if(len<.00001)continue
     nx/=len;ny/=len;nz/=len
-    const tint=mesh.kind==='ground'?base:mesh.kind==='building'?[.78,.78,.78]:[.31,.31,.31]
+    const tint=mesh.kind==='ground'?base:mesh.kind==='building'?(dark?[.48,.48,.48]:[.80,.80,.80]):[.48,.48,.48]
     const upward=Math.abs(ny)
-    const shade=mesh.kind==='ground'?.82+upward*.15+Math.abs(nz)*.04:.70+upward*.25+Math.abs(nx)*.14
+    // Use visibly different top/side values and separate the two axes.
+    // Flat monochrome light reads as structure without fake blur or textures.
+    const shade=mesh.kind==='ground'?.76+upward*.24+Math.abs(nz)*.07:.67+upward*.44+Math.abs(nx)*.18
     for(const p of [a,b,c])vertices.push(...p,...tint.map(x=>Math.min(1,x*shade)))
   }
   return new Float32Array(vertices)
@@ -53,7 +56,7 @@ function roomRows(rooms:RoomCells[],cell:number,highlight?:Set<string>){
   const vertices:number[]=[]
   for(const [i,r] of rooms.entries()){
     if(highlight&&!highlight.has(r.id))continue
-    const id=i+1, color=highlight?[.99,.99,.99]:[id&255,id>>8&255,id>>16&255].map(c=>c/255)
+    const id=i+1, color=highlight?[.99,.99,.99]:[id&15,id>>4&15,id>>8&15].map(c=>c/15)
     const d=cell*.499
     for(const [,,y] of r.nodes)if(!Number.isFinite(y))throw Error('Invalid room height')
     for(const [,x,y,z] of r.nodes)for(const [u,v] of [[-d,-d],[d,-d],[d,d],[-d,-d],[d,d],[-d,d]])
@@ -61,7 +64,7 @@ function roomRows(rooms:RoomCells[],cell:number,highlight?:Set<string>){
   }
   return new Float32Array(vertices)
 }
-function roadRows(segments:Road[],color:V,scale:number){
+function roadRows(segments:Road[],color:V,scale:number,dark:boolean){
   const verts:number[]=[]
   const paint=(width:number,lift:number,tint:V)=>{
     const half=width/Math.max(.1,scale)/2
@@ -80,12 +83,12 @@ function roadRows(segments:Road[],color:V,scale:number){
       verts.push(x,y+lift,z,...tint,x+half*Math.cos(a),y+lift,z+half*Math.sin(a),...tint,x+half*Math.cos(b),y+lift,z+half*Math.sin(b),...tint)
     }
   }
-  paint(5.9,.10,[.99,.99,.99]);paint(3.0,.15,color)
+  paint(5.9,.10,dark?[.07,.07,.07]:[.99,.99,.99]);paint(3.0,.15,color)
   return new Float32Array(verts)
 }
 
 function setup(canvas:HTMLCanvasElement){
-  const gl=canvas.getContext('webgl',{alpha:true,antialias:false,depth:true,powerPreference:'low-power'})
+  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,powerPreference:'low-power'})
   if(!gl)return
   function compile(g:WebGLRenderingContext,type:number,source:string){
     const shader=g.createShader(type)!
@@ -101,7 +104,7 @@ function setup(canvas:HTMLCanvasElement){
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){gl.deleteProgram(pr);return}
   const pos=gl.getAttribLocation(pr,'position'),rgb=gl.getAttribLocation(pr,'color')
   const loc=(s:string)=>gl.getUniformLocation(pr,s)
-  const origin=loc('origin'),bearing=loc('bearing'),scale=loc('scale'),screen=loc('screen'),alpha=loc('alpha'),ceiling=loc('ceiling')
+  const origin=loc('origin'),bearing=loc('bearing'),scale=loc('scale'),alpha=loc('alpha'),ceiling=loc('ceiling')
   const slots=Array.from({length:4},()=>({buffer:gl.createBuffer()!,data:null as Float32Array|null}))
   function bufferAt(n:number,data:Float32Array){
     const slot=slots[n];gl!.bindBuffer(gl!.ARRAY_BUFFER,slot.buffer)
@@ -110,45 +113,64 @@ function setup(canvas:HTMLCanvasElement){
     gl!.vertexAttribPointer(pos,3,gl!.FLOAT,false,24,0);gl!.vertexAttribPointer(rgb,3,gl!.FLOAT,false,24,12)
     gl!.drawArrays(gl!.TRIANGLES,0,data.length/6)
   }
-  const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array,pick?:Float32Array)=>{
-    const dpr=Math.min(1.6,devicePixelRatio||1)
-    const w=Math.max(1,Math.round(cam.w*dpr)),h=Math.max(1,Math.round(cam.h*dpr))
-    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
-    gl.viewport(0,0,w,h);gl.useProgram(pr)
+  const configure=(cam:Camera)=>{
+    gl.useProgram(pr)
     gl.disable(gl.DITHER);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.depthFunc(gl.LEQUAL)
     gl.disable(gl.BLEND);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
     gl.uniform3f(origin,cam.x,cam.y,cam.height)
     gl.uniform4f(bearing,cam.c,cam.s,cam.ct,cam.st)
     gl.uniform2f(scale,cam.scale*2/cam.w,cam.scale*2/cam.h)
-    gl.uniform2f(screen,0,0);gl.uniform1f(alpha,1);gl.uniform1f(ceiling,cam.ceiling-cam.height)
-    if(pick){
-      gl.colorMask(false,false,false,false);bufferAt(0,base);gl.colorMask(true,true,true,true)
-      bufferAt(1,pick)
-    }else{
-      bufferAt(0,base)
-      gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false)
-      gl.uniform1f(alpha,.47)
-      bufferAt(2,selected)
-      gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(alpha,1);bufferAt(3,route)
-    }
+    gl.uniform1f(alpha,1);gl.uniform1f(ceiling,cam.ceiling-cam.height)
   }
-  const read=(x:number,y:number,cam:Camera)=>{
-    const xx=Math.floor(x*canvas.width/cam.w), yy=canvas.height-1-Math.floor(y*canvas.height/cam.h)
-    if(xx<0||xx>=canvas.width||yy<0||yy>=canvas.height)return 0
+  const limits=gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array
+  const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array)=>{
+    const dpr=Math.min(devicePixelRatio||1,3,Math.sqrt(8_300_000/(cam.w*cam.h)),limits[0]/cam.w,limits[1]/cam.h)
+    const w=Math.max(1,Math.round(cam.w*dpr)),h=Math.max(1,Math.round(cam.h*dpr))
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);configure(cam)
+    bufferAt(0,base)
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false)
+    gl.uniform1f(alpha,.22);bufferAt(2,selected)
+    gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(alpha,1);bufferAt(3,route)
+  }
+  // A single non-MSAA pixel keeps room IDs exact at triangle edges and
+  // doesn't overwrite (or force a second redraw of) the onscreen map.
+  let hit:WebGLFramebuffer|null=null, hitColor:WebGLRenderbuffer|null=null, hitDepth:WebGLRenderbuffer|null=null
+  const read=(x:number,y:number,cam:Camera,base:Float32Array,targets:Float32Array)=>{
+    const w=canvas.width,h=canvas.height
+    const xx=Math.floor(x*w/cam.w), yy=h-1-Math.floor(y*h/cam.h)
+    if(xx<0||xx>=w||yy<0||yy>=h)return 0
+    if(!hit){
+      hit=gl.createFramebuffer();hitColor=gl.createRenderbuffer();hitDepth=gl.createRenderbuffer()
+      if(!hit||!hitColor||!hitDepth)return 0
+      gl.bindFramebuffer(gl.FRAMEBUFFER,hit)
+      for(const [buf,format,attachment] of [[hitColor,gl.RGBA4,gl.COLOR_ATTACHMENT0],[hitDepth,gl.DEPTH_COMPONENT16,gl.DEPTH_ATTACHMENT]] as const){
+        gl.bindRenderbuffer(gl.RENDERBUFFER,buf)
+        gl.renderbufferStorage(gl.RENDERBUFFER,format,1,1)
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER,attachment,gl.RENDERBUFFER,buf)
+      }
+      gl.bindRenderbuffer(gl.RENDERBUFFER,null)
+    }else gl.bindFramebuffer(gl.FRAMEBUFFER,hit)
+    gl.viewport(-xx,-yy,w,h);configure(cam)
+    gl.colorMask(false,false,false,false);bufferAt(0,base);gl.colorMask(true,true,true,true);bufferAt(1,targets)
     const bytes=new Uint8Array(4)
-    gl.readPixels(xx,yy,1,1,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
-    return bytes[0]+bytes[1]*256+bytes[2]*65536
+    gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+    return bytes[0]/17+bytes[1]/17*16+bytes[2]/17*256
   }
-  return {render,read,dispose:()=>{for(const slot of slots)gl.deleteBuffer(slot.buffer);gl.deleteProgram(pr)}}
+  return {render,read,dispose:()=>{
+    for(const slot of slots)gl.deleteBuffer(slot.buffer)
+    gl.deleteRenderbuffer(hitColor);gl.deleteRenderbuffer(hitDepth);gl.deleteFramebuffer(hit);gl.deleteProgram(pr)
+  }}
 }
 
-export function TerrainView({meshes,floor,lower,camera,road,rooms,marked,cell,pick,onReady,segments,routeColor}:{
-  segments:Road[];routeColor:string;meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
+export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments,routeColor}:{
+  segments:Road[];routeColor:string;meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
 }){
   const canvas=useRef<HTMLCanvasElement>(null), gpu=useRef<ReturnType<typeof setup>>(undefined)
-  const land=useMemo(()=>terrainRows(meshes,lower,floor===3,rgb(road)),[meshes,floor,lower,road])
+  const land=useMemo(()=>terrainRows(meshes,lower,floor===3,rgb(road),dark),[meshes,floor,lower,road,dark])
   const targets=useMemo(()=>roomRows(rooms,cell),[rooms,cell])
-  const ribbons=useMemo(()=>roadRows(segments,rgb(routeColor),camera.scale),[segments,routeColor,camera.scale])
+  const ribbons=useMemo(()=>roadRows(segments,rgb(routeColor),camera.scale,dark),[segments,routeColor,camera.scale,dark])
   const selected=useMemo(()=>roomRows(rooms,cell,marked),[rooms,cell,marked])
   useEffect(()=>{
     const c=canvas.current;if(!c)return
@@ -165,15 +187,13 @@ export function TerrainView({meshes,floor,lower,camera,road,rooms,marked,cell,pi
     const c=canvas.current
     const draw=()=>{if(!document.hidden)gpu.current?.render(camera,land,selected,ribbons)}
     draw()
-    c?.addEventListener('webglcontextrestored',draw);document.addEventListener('visibilitychange',draw)
+    c?.addEventListener('webglcontextrestored',draw);document.addEventListener('visibilitychange',draw);window.addEventListener('resize',draw)
     pick.current=(x,y)=>{
       if(!gpu.current)return
-      gpu.current.render(camera,land,selected,ribbons,targets)
-      const i=gpu.current.read(x,y,camera)
-      draw()
+      const i=gpu.current.read(x,y,camera,land,targets)
       return rooms[i-1]?.id
     }
-    return()=>{pick.current=null;c?.removeEventListener('webglcontextrestored',draw);document.removeEventListener('visibilitychange',draw)}
+    return()=>{pick.current=null;c?.removeEventListener('webglcontextrestored',draw);document.removeEventListener('visibilitychange',draw);window.removeEventListener('resize',draw)}
   },[camera,land,selected,targets,rooms,pick,ribbons])
   return <canvas className="pointer-events-none absolute inset-0 size-full" ref={canvas} data-testid="terrain-model" aria-hidden/>
 }

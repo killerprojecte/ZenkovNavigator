@@ -160,3 +160,25 @@ it('prefers a known walk over a small reference shortcut and does not enter a on
   expect(plan.legs.map(l=>l.mode)).toEqual(['walk','walk'])
   expect(plan.unreachable.map(p=>p.id)).toEqual(['t'])
 })
+
+it('uses one authored card marker per room and exactly two on 1F',()=>{
+  const keyRooms=data.points.filter(p=>p.key)
+  const bottom=data.points.filter(p=>p.floor===1&&(p.key||p.kind==='card'))
+  expect(bottom.map(p=>p.id).sort()).toEqual(['Lv1_Maintenance_Room2','Lv1_Storage_Room2'])
+  expect(keyRooms).toHaveLength(8)
+  expect(keyRooms.every(p=>p.kind==='room'&&p.marker)).toBe(true)
+  expect(new Set(keyRooms.map(p=>p.marker?.join(','))).size).toBe(keyRooms.length)
+  expect(bottom.find(p=>p.id==='Lv1_Maintenance_Room2')?.marker).toEqual([-45.16,13.86,93.83])
+  expect(bottom.find(p=>p.id==='Lv1_Storage_Room2')?.marker).toEqual([6.3,31.06,-65.61])
+})
+
+it('routes from the Manor entrance around the back of the ring, not through the front wall',()=>{
+  const node=(id:string)=>data.points.find(p=>p.id===id)!.node
+  const from=node('manor-arrival'), to=node('Lv3_Entrance')
+  const route=shortest(data,topology(data,{...initial,top:true,topCard:false}),from,0,new Set([to]),{floorMin:3,floorMax:3,transit:false})
+  expect(route).not.toBeNull()
+  const crossings=route!.legs.filter(l=>(data.nodes[l.from][3]>.8)!==(data.nodes[l.to][3]>.8))
+  expect(crossings).not.toHaveLength(0)
+  expect(crossings.every(l=>data.nodes[l.from][1]<-10.4&&data.nodes[l.to][1]<-10.4)).toBe(true)
+  expect(route!.legs.some(l=>data.nodes[l.to][1]<=-14.4&&data.nodes[l.to][3]>10)).toBe(true)
+})

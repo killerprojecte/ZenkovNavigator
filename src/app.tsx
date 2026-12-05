@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDownUp, ArrowRight, Check, CreditCard, DoorOpen, Flag, Layers, LoaderCircle, MapPin, Minus, Package, PanelTopOpen, Plus, RotateCcw, Settings2, TrainFront, X, Zap } from 'lucide-react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownUp, ArrowRight, Check, CreditCard, DoorOpen, Flag, Layers, LoaderCircle, MapPin, Minus, PanelTopOpen, Plus, RotateCcw, Settings2, TrainFront, X, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -8,7 +8,7 @@ import { Separator } from '@/components/ui/separator'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { DEFAULT_VIEW, KEY_ICON, onLevel, TacticalMap } from '@/components/map'
+import { DEFAULT_VIEW, EXIT_ICON, KEY_ICON, onLevel, TacticalMap } from '@/components/map'
 import type { MapLevel } from '@/components/map'
 import { FLOOR_NAMES, FLOORS, powerBit } from '@/lib/types'
 import type { Config, Floor, MapData, Point, Route, Task } from '@/lib/types'
@@ -18,13 +18,34 @@ import { listen, emit } from '@tauri-apps/api/event'
 const DEFAULT:Config={spawn:'spawn:173201202',mode:'selected',selected:[],top:false,topMode:'loot',exit:'final',allowReference:true,rails:true,lowerRail:false,topCard:false}
 const SESSION='zenkov.run.v2', SETTINGS='zenkov.preferences.v2', OVERLAY='zenkov.overlay.v2'
 type Run={id:string;config:Config;floor:Floor;origin:number;power:number;visited:string[]}
-type Preferences={angle:number;tilt:number;color:string;roadColor:string;names:boolean}
-type Snapshot={floor:Floor;level:MapLevel;runId?:string;route?:Route;origin?:number;color?:string;roadColor?:string;angle?:number;tilt?:number}
+type Appearance='system'|'light'|'dark'
+type Preferences={angle:number;tilt:number;color?:string;roadColor?:string;names:boolean;theme:Appearance}
+type Snapshot={floor:Floor;level:MapLevel;runId?:string;route?:Route;origin?:number;color?:string;roadColor?:string;theme?:Appearance;angle?:number;tilt?:number}
 const EMPTY:Snapshot={floor:1,level:'main'}
-const PREF:Preferences={angle:DEFAULT_VIEW.angle,tilt:DEFAULT_VIEW.tilt,color:'#171717',roadColor:'#575757',names:false}
+const PREF:Preferences={angle:DEFAULT_VIEW.angle,tilt:DEFAULT_VIEW.tilt,names:false,theme:'system'}
 const nativeMobile=()=>isTauri()&&/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
 function read<T>(key:string,fallback:T):T {try{return JSON.parse(localStorage.getItem(key)??'null')??fallback}catch{return fallback}}
 function write(key:string,value:unknown){try{localStorage.setItem(key,JSON.stringify(value))}catch{/* Storage may be disabled. */}}
+function storedPreferences():Preferences {
+  const old=read(SETTINGS,PREF)
+  if(old.theme)return old
+  return {...old,theme:'system',color:old.color==='#171717'?undefined:old.color,roadColor:old.roadColor==='#575757'?undefined:old.roadColor}
+}
+function useAppearance(theme:Appearance){
+  const [systemDark,setSystemDark]=useState(()=>matchMedia('(prefers-color-scheme: dark)').matches)
+  useEffect(()=>{
+    const media=matchMedia('(prefers-color-scheme: dark)')
+    const update=()=>setSystemDark(media.matches)
+    media.addEventListener('change',update);update()
+    return()=>media.removeEventListener('change',update)
+  },[])
+  const dark=theme==='system'?systemDark:theme==='dark'
+  useLayoutEffect(()=>{
+    document.documentElement.classList.toggle('dark',dark)
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',dark?'#171717':'#ffffff')
+  },[dark])
+  return dark
+}
 function useMap(){
   const [data,setData]=useState<MapData>(),[error,setError]=useState(''),[reload,setReload]=useState(0)
   useEffect(()=>{
@@ -50,6 +71,9 @@ function Icon({task}:{task:Task}){
 }
 function Overlay(){
   const [snap,setSnap]=useState(()=>read(OVERLAY,EMPTY))
+  const dark=useAppearance(snap.theme??storedPreferences().theme)
+  const [localBearing,setLocalBearing]=useState<{angle:number;tilt:number}>()
+  const resetPan=()=>{setPan(DEFAULT_VIEW);setLocalBearing(undefined)}
   const [manual,setManual]=useState<{floor:Floor;at:MapLevel;view:MapLevel}>(),[pan,setPan]=useState(DEFAULT_VIEW)
   const {data,error,retry}=useMap()
   useEffect(()=>{
@@ -60,20 +84,24 @@ function Overlay(){
     return()=>{removeEventListener('storage',sync);void registration?.then(unlisten=>unlisten()).catch(()=>{})}
   },[])
   useEffect(()=>{setManual(undefined)},[snap.floor,snap.level,snap.runId])
-  useEffect(()=>{setPan(DEFAULT_VIEW)},[snap.floor,snap.level,snap.runId,snap.origin])
+  useEffect(()=>{resetPan()},[snap.floor,snap.level,snap.runId,snap.origin])
   const level=manual?.floor===snap.floor&&manual.at===snap.level?manual.view:snap.level
   const steps=snap.route?.tasks.filter(t=>data&&onLevel(data.nodes[t.node],snap.floor,level))??[]
   const close=()=>{if(isTauri())void invoke('close_overlay');else window.close()}
   return <main className="grid h-dvh grid-rows-[auto_auto_minmax(90px,1fr)_auto] overflow-hidden bg-background">
     <header data-tauri-drag-region className="flex items-center gap-2 border-b px-3 py-1.5 text-sm">
       <Layers className="pointer-events-none size-4"/><strong className="pointer-events-none flex-1">{FLOOR_NAMES[snap.floor]} · 路线小窗</strong>
-      <Button size="icon-sm" variant="ghost" aria-label="复位小窗地图" onClick={()=>setPan(DEFAULT_VIEW)}><RotateCcw/></Button>
+      <Button size="icon-sm" variant="ghost" aria-label="复位小窗地图" onClick={resetPan}><RotateCcw/></Button>
       <Button size="icon-sm" variant="ghost" aria-label="关闭小窗" onClick={close}><X/></Button>
     </header>
     <div className="flex min-h-9 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
-      {snap.floor===3?<Options label="小窗分段" value={level} options={LEVELS} pick={v=>{setManual({floor:snap.floor,at:snap.level,view:v});setPan(DEFAULT_VIEW)}}/>:<span>当前楼层</span>}
+      {snap.floor===3?<Options label="小窗分段" value={level} options={LEVELS} pick={v=>{setManual({floor:snap.floor,at:snap.level,view:v});resetPan()}}/>:<span>当前楼层</span>}
     </div>
-    {data?<TacticalMap compact fitRoute data={data} floor={snap.floor} level={level} view={{...pan,angle:snap.angle??DEFAULT_VIEW.angle,tilt:snap.tilt??DEFAULT_VIEW.tilt}} onView={setPan} route={snap.route} origin={snap.origin} color={snap.color} roadColor={snap.roadColor}/>:<div className="grid place-items-center text-sm">{error?<Button variant="outline" onClick={retry}>重新加载地图</Button>:'加载地图…'}</div>}
+    {data?<TacticalMap compact fitRoute data={data} floor={snap.floor} level={level} dark={dark} view={{...pan,...(localBearing??{angle:snap.angle??DEFAULT_VIEW.angle,tilt:snap.tilt??DEFAULT_VIEW.tilt})}} onView={v=>{
+      const angle=localBearing?.angle??snap.angle??DEFAULT_VIEW.angle, tilt=localBearing?.tilt??snap.tilt??DEFAULT_VIEW.tilt
+      if(v.angle!==angle||v.tilt!==tilt)setLocalBearing({angle:v.angle,tilt:v.tilt})
+      setPan(v)
+    }} route={snap.route} origin={snap.origin} color={snap.color} roadColor={snap.roadColor}/>:<div className="grid place-items-center text-sm">{error?<Button variant="outline" onClick={retry}>重新加载地图</Button>:'加载地图…'}</div>}
     <div className="max-h-25 overflow-y-auto border-t px-3 py-2 text-xs">
       {steps.length?<ol aria-label="本段路线步骤" className="space-y-1">{steps.map((t,i)=><li key={t.id+':'+i} className="flex items-center gap-2"><span className="min-w-5 text-muted-foreground">{i+1}.</span><Icon task={t}/><span>{t.label}</span></li>)}</ol>:<p className="text-muted-foreground">{snap.runId?'本段没有剩余步骤':'请在主窗口开始导航'}</p>}
     </div>
@@ -85,7 +113,8 @@ function Navigator(){
   const [run,setRun]=useState<Run|undefined>(()=>read(SESSION,undefined))
   const [draft,setDraft]=useState<Config>(()=>run?.config??DEFAULT)
   const [floor,setFloor]=useState<Floor>(()=>run?.floor??1),[level,setLevel]=useState<MapLevel>('main')
-  const [pref,setPref]=useState(()=>read(SETTINGS,PREF))
+  const [pref,setPref]=useState(storedPreferences)
+  const dark=useAppearance(pref.theme)
   const [view,setView]=useState(()=>({...DEFAULT_VIEW,angle:pref.angle,tilt:pref.tilt??DEFAULT_VIEW.tilt}))
   const [route,setRoute]=useState<Route>(),[planning,setPlanning]=useState(false),[planError,setPlanError]=useState('')
   const [settings,setSettings]=useState(false),[focus,setFocus]=useState<number>(),[arrival,setArrival]=useState(false),[overview,setOverview]=useState(false),[overlayError,setOverlayError]=useState('')
@@ -105,7 +134,12 @@ function Navigator(){
     return()=>{worker.current=null;w.terminate()}
   },[])
   useEffect(()=>{write(SESSION,run??null)},[run])
-  useEffect(()=>{write(SETTINGS,{...pref,angle:view.angle,tilt:view.tilt})},[view.angle,view.tilt,pref])
+  const [savedBearing,setSavedBearing]=useState(()=>({angle:view.angle,tilt:view.tilt}))
+  useEffect(()=>{
+    const timer=setTimeout(()=>setSavedBearing({angle:view.angle,tilt:view.tilt}),140)
+    return()=>clearTimeout(timer)
+  },[view.angle,view.tilt])
+  useEffect(()=>{write(SETTINGS,{...pref,...savedBearing})},[savedBearing,pref])
   useEffect(()=>{
     if(!data||!run||!worker.current)return
     const id=++request.current
@@ -116,13 +150,13 @@ function Navigator(){
     worker.current.postMessage({id,map,config:run.config,origin:run.origin,power:run.power,visited:run.visited})
     sent.current=data
   },[data,run])
-  const snapshot:Snapshot={floor:run?.floor??1,level:activeLevel,runId:run?.id,route,origin:run?.origin,angle:view.angle,tilt:view.tilt,color:pref.color,roadColor:pref.roadColor}
+  const snapshot:Snapshot={floor:run?.floor??1,level:activeLevel,runId:run?.id,route,origin:run?.origin,...savedBearing,color:pref.color,roadColor:pref.roadColor,theme:pref.theme}
   const last=useRef(snapshot)
   useEffect(()=>{
     last.current=snapshot
     write(OVERLAY,snapshot)
     if(isTauri())void emit('zenkov-overlay',snapshot).catch(()=>{})
-  },[snapshot.floor,snapshot.level,snapshot.runId,snapshot.origin,route,view.angle,view.tilt,pref.color,pref.roadColor])
+  },[snapshot.floor,snapshot.level,snapshot.runId,snapshot.origin,route,savedBearing,pref.color,pref.roadColor,pref.theme])
   useEffect(()=>{
     if(!isTauri())return
     const u=listen('zenkov-overlay-ready',()=>void emit('zenkov-overlay',last.current).catch(()=>{}))
@@ -193,28 +227,29 @@ function Navigator(){
             {run&&<Button aria-pressed={overview} size="sm" variant={overview?'secondary':'ghost'} onClick={()=>{setOverview(x=>!x);setView(v=>({...DEFAULT_VIEW,angle:v.angle,tilt:v.tilt}))}}>路线全览</Button>}
             <Button variant="ghost" size="icon-sm" aria-label="放大地图" onClick={()=>setView(v=>({...v,zoom:Math.min(4,v.zoom+.22)}))}><Plus/></Button>
             <Button variant="ghost" size="icon-sm" aria-label="缩小地图" onClick={()=>setView(v=>({...v,zoom:Math.max(.65,v.zoom-.22)}))}><Minus/></Button>
-            <Button variant="ghost" size="icon-sm" aria-label="复位地图" onClick={()=>setView({...DEFAULT_VIEW,angle:view.angle,tilt:view.tilt})}><RotateCcw/></Button>
+            <Button variant="ghost" size="icon-sm" aria-label="复位地图" onClick={()=>setView(DEFAULT_VIEW)}><RotateCcw/></Button>
           </div>
         </div>
         {floor===3&&<div className="flex flex-wrap items-center gap-2 border-t px-3 py-2"><Options label="庄园分段" value={viewedLevel} options={LEVELS} pick={v=>{setLevel(v);setLevelPicked(true);setView(x=>({...DEFAULT_VIEW,angle:x.angle,tilt:x.tilt}))}}/><span className="text-xs text-muted-foreground">上下段分开显示，不叠在一起。</span></div>}
         <div className="relative h-[270px] sm:h-[clamp(365px,55vh,650px)] border-y bg-muted">
-          {data?<TacticalMap data={data} floor={floor} level={viewedLevel} ceiling={cut} view={view} route={route}
+          {data?<TacticalMap data={data} floor={floor} level={viewedLevel} ceiling={cut} dark={dark} view={view} route={route}
             color={pref.color} roadColor={pref.roadColor} names={pref.names}
             selected={selection} spawn={run?undefined:current.spawn} locating={arrival} selecting={!run&&current.mode==='selected'&&floor!==3}
             origin={run?.origin??points.get(current.spawn)?.node} focus={focus} fitRoute={!!run&&overview} onView={setView} onPoint={onPoint}/>
             :<div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">{error?<Button variant="outline" onClick={retry}>重新加载地图</Button>:<><LoaderCircle className="size-4 animate-spin"/> 加载地图…</>}</div>}
-          {settings&&<Card className="absolute right-2 top-2 z-10 w-[min(17rem,calc(100%-1rem))] gap-3 rounded-lg py-3"><CardHeader className="px-3"><CardTitle className="text-sm">显示设置</CardTitle></CardHeader>
-            <CardContent className="grid gap-2 px-3 text-sm"><label className="flex justify-between" >旋转角度 <output>{view.angle}°</output></label><Slider thumbLabel="旋转角度" value={[view.angle]} min={-180} max={180} step={1} onValueChange={([angle])=>setView(v=>({...v,angle}))}/>
+          {settings&&<Card className="absolute right-2 top-2 z-20 max-h-[calc(100%-1rem)] w-[min(17rem,calc(100%-1rem))] gap-3 overflow-y-auto rounded-lg py-3"><CardHeader className="px-3"><CardTitle className="text-sm">显示设置</CardTitle></CardHeader>
+            <CardContent className="grid gap-2 px-3 text-sm"><Options label="界面外观" value={pref.theme}
+              options={[[ 'system','跟随系统'],['light','浅色'],['dark','深色']]} pick={theme=>setPref(p=>({...p,theme}))}/><label className="flex justify-between" >旋转角度 <output>{view.angle}°</output></label><Slider thumbLabel="旋转角度" value={[view.angle]} min={-180} max={180} step={1} onValueChange={([angle])=>setView(v=>({...v,angle}))}/>
               <label className="flex justify-between">俯视倾角 <output>{view.tilt}°</output></label><Slider thumbLabel="俯视倾角" value={[view.tilt]} min={5} max={50} step={1} onValueChange={([tilt])=>setView(v=>({...v,tilt}))}/>
               <Toggle label="显示地图标签" checked={pref.names} onChange={names=>setPref(p=>({...p,names}))}/>
-              <label className="flex items-center justify-between">道路颜色 <input type="color" value={pref.roadColor} onChange={e=>setPref(p=>({...p,roadColor:e.target.value}))}/></label>
-              <label className="flex items-center justify-between">路线颜色 <input type="color" value={pref.color} onChange={e=>setPref(p=>({...p,color:e.target.value}))}/></label>
+              <label className="flex items-center justify-between">道路颜色 <input type="color" value={pref.roadColor??(dark?'#747474':'#454545')} onChange={e=>setPref(p=>({...p,roadColor:e.target.value}))}/></label>
+              <label className="flex items-center justify-between">路线颜色 <input type="color" value={pref.color??(dark?'#fafafa':'#171717')} onChange={e=>setPref(p=>({...p,color:e.target.value}))}/></label>
               <Button variant="outline" size="sm" onClick={()=>{setPref(PREF);setView(DEFAULT_VIEW)}}>恢复默认</Button>
             </CardContent>
           </Card>}
         </div>
         <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2 text-xs">
-          <div className="flex flex-wrap items-center gap-3 text-muted-foreground"><span className="flex items-center gap-1"><img alt="" src={KEY_ICON} className="size-4"/>卡房 / 刷卡处</span><span className="flex items-center gap-1"><Package className="size-4"/>有箱区域</span>{run&&<span className="flex items-center gap-1"><i className="w-4 border-t-2 border-current"/>路线</span>}</div>
+          <div className="flex flex-wrap items-center gap-3 text-muted-foreground"><span className="flex items-center gap-1"><img alt="" src={KEY_ICON} className="size-4"/>卡房 / 刷卡处</span><span className="flex items-center gap-1"><img alt="" src={EXIT_ICON} className="size-4"/>撤离点</span>{run&&<span className="flex items-center gap-1"><i className="w-4 border-t-2 border-current"/>路线</span>}</div>
           {run?<Button variant="outline" size="sm" onClick={()=>setArrival(a=>!a)}>{arrival?'取消定位':'更新所在位置'}</Button>:<Badge variant="outline">{floor===3?'顶层按探索规则自动选区':`已选 ${selection.length} 个区域`}</Badge>}
         </div>
         {arrival&&<div className="flex flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">

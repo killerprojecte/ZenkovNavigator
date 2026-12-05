@@ -283,7 +283,23 @@
       true
     ]
   ],
+  "keyRooms": {
+    "Lv1_Maintenance_Room2": "173200093:203",
+    "Lv1_Storage_Room2": "173200100:202",
+    "Lv2_ExperimentalArea_04#2": "173200291:201",
+    "Lv2_ExperimentalArea_03#2": "173200295:202",
+    "Lv2_Prison_Area_05": "173200297:202",
+    "Lv2_Prison_Area_06": "173200299:202",
+    "Lv3_Garden": "173200248:202",
+    "Lv3_BossOffice": "173200300:202"
+  },
   "walkCuts": [
+    {
+      "id": "manor-arrival-ring-front-wall",
+      "floor": 3,
+      "height": [1694, 1701],
+      "line": [[-10.4, 0.8], [14.4, 0.8]]
+    },
     {
       "id": "manor-garden-side-wall",
       "floor": 3,
