@@ -4,8 +4,10 @@ Mesh coordinates are (-world.x, world.y * 1.5, world.z). Grid cells preserve
 multiple walkable heights. Special links are separate, auditable records.
 """
 import gzip, json, math, sys, collections
+from functools import lru_cache
 from pathlib import Path
 from itertools import product
+from geometry import Walls,chambers
 
 src, output = map(Path, sys.argv[1:3])
 read=lambda n:json.loads((src/n).read_text())
@@ -20,10 +22,26 @@ def crosses(a,b,line):
     a,b=(a[1],a[3]),(b[1],b[3])
     if any(max(p[k],q[k])<min(u[k],v[k]) for k in (0,1) for p,q,u,v in [(a,b,c,d),(c,d,a,b)]):return False
     return side(a,b,c)*side(a,b,d)<=0 and side(c,d,a)*side(c,d,b)<=0
+@lru_cache(maxsize=None)
 def blocked(i,j):
     a,b=nodes[i],nodes[j]
-    return any(a[0]==cut['floor'] and all(cut['height'][0]<=n[2]<=cut['height'][1] for n in (a,b)) and crosses(a,b,cut['line']) for cut in transit.get('walkCuts',[]))
+    return walls.hit(a,b) or any(a[0]==cut['floor'] and all(cut['height'][0]<=n[2]<=cut['height'][1] for n in (a,b)) and crosses(a,b,cut['line']) for cut in transit.get('walkCuts',[]))
 
+terrain={}
+for f in (1,2,3):
+    ground=read(f'0{f}.json')
+    items=[dict(ground,kind='ground')]
+    visual=read(f'ref-floor-{f}.json')
+    for part in visual['meshes']:
+        material=visual['materials'][part['material']]['name']
+        if material=='Map3DRailTrack':
+            rail=read(part['name']+'.json')
+            items.append(dict(rail,kind='rail'))
+        if material!='3dmap_default_Building':continue
+        v,i=part['positions'],part['indices']
+        items.append(dict(kind='building',positions=[v[k:k+3] for k in range(0,len(v),3)],triangles=[i[k:k+3] for k in range(0,len(i),3)]))
+    terrain[f]=items
+walls=Walls(terrain,STEP*3)
 nodes, lookup, edges = [], {}, []
 def add(f,x,y,z):
     i=len(nodes); nodes.append([f, round(x,2), round(y,2), round(z,2)]); return i
@@ -127,8 +145,61 @@ for r in rooms:
                       holes=[prism(s) for s in r.get('holes',[])]))
 for id,label,f,x,y,z,kind,*extra in transit['anchors']:
     record(id,label,f,x,y,z,kind,**({'exit':extra[0],'approx':len(extra)==1} if extra else {}))
+# Links keep explicitly authored reference anchors; split target positions
+# never silently move an existing transport endpoint.
+links=[list(x) for x in transit['links']]
+linked={key for l in links for key in l[:2]}
+authored={r['id']:r for r in records if r['kind']=='room'}
+parts=chambers(nodes,edges,[r for r in rooms if r['group'] in (1,2,3)],contains,STEP)
+room_cells={}
+replacements=[]
+groups=[]
+assignment=collections.defaultdict(list)
+for old in authored.values():
+    id=old['id']; chunks=parts[id]
+    # Preserve the main room identifier for the chamber containing its old anchor.
+    chunks.sort(key=lambda c:(old['node'] not in c,-len(c),min(c)))
+    if id in linked:replacements.append(dict(old,id='transfer:'+id,kind='transit'))
+    if not chunks:
+        replacements.append(old)
+        continue
+    for n,group in enumerate(chunks):
+        pid=id if n==0 else id+'#'+str(n+1)
+        groups.append((old,n,pid,group))
+        room_cells[pid]=sorted(group)
+grid_groups=collections.defaultdict(list)
+for old,n,pid,group in groups:
+    for i in group:
+        f,x,y,z=nodes[i]
+        grid_groups[f,round(x/STEP),round(z/STEP)].append((i,pid))
+for p in points:
+    if p['kind']!='container' and p.get('doorSubtype')!='keyed':continue
+    f=(layer_for(p) or {}).get('group',p.get('floor'))
+    pt=p['world']; x,y,z=-pt['x'],pt['y']*1.5,pt['z']
+    best=None
+    for a,b in product(range(-2,3),repeat=2):
+        for i,pid in grid_groups.get((f,round(x/STEP)+a,round(z/STEP)+b),()):
+            _,u,v,w=nodes[i]
+            score=(u-x)**2+(w-z)**2+2.5*(max(0,abs(v-y)-2.5)**2)
+            if score<=3.3**2 and (best is None or (score,i)<best[:2]):best=(score,i,pid)
+    if best:assignment[best[2]].append((*best[:2],p))
+for old,n,pid,group in groups:
+    loot=sorted((d,i) for d,i,p in assignment[pid] if p['kind']=='container')
+    # A reader pin is not itself proof that the room on its public side
+    # needs a card. Only keyed doors contribute to a split child's badge.
+    key=any(p.get('doorSubtype')=='keyed' for _,_,p in assignment[pid])
+    preferred=loot[0][1] if loot else (old['node'] if old['node'] in group else None)
+    if preferred is None:
+        center=[sum(nodes[i][k] for i in group)/len(group) for k in (1,2,3)]
+        preferred=min(group,key=lambda i:math.dist(nodes[i][1:],center))
+    replacements.append(dict(old,id=pid,node=preferred,loot=bool(loot),key=key or n==0 and old['key'],
+                             label=old['label']+(f' · {n+1}' if n else ''),offset=0 if preferred!=old['node'] else old['offset']))
+records=[r for r in records if r['kind']!='room']+replacements
+for l in links:
+    l[0]='transfer:'+l[0] if l[0] in authored else l[0]
+    l[1]='transfer:'+l[1] if l[1] in authored else l[1]
 indexed={r['id']:r for r in records}
-for a,b,*_ in transit['links']:
+for a,b,*_ in links:
     if a not in indexed or b not in indexed:raise ValueError((a,b))
 for rec in records:
     if rec['kind']!='room' or rec['offset']>4:print(rec, 'component',root(rec['node']),sizes[root(rec['node'])])
@@ -138,6 +209,8 @@ def protected(n,rule):
     xmin,xmax,zmin,zmax=rule['bounds']; low,high=rule['height']
     return rule['floor']==f and low<=y<=high and xmin<=x<=xmax and zmin<=z<=zmax
 card_walk=[(i,j) for i,j in edges if any(protected(nodes[i],r)!=protected(nodes[j],r) for r in transit.get('walkAccess',[]))]
-result=dict(cardWalk=card_walk,version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,areas=areas,links=transit["links"])
+print('room chamber count',len(room_cells), 'parent coverage',len(authored),'wall faces',len(walls.faces))
+result=dict(cardWalk=card_walk,version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,areas=areas,
+            links=links,roomCells=room_cells,terrain=terrain)
 payload=(json.dumps(result,ensure_ascii=False,separators=(',',':'))+'\n').encode()
 output.write_bytes(gzip.compress(payload,compresslevel=9,mtime=0) if output.suffix in ('.gz','.mapdata') else payload)

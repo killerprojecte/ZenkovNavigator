@@ -1,0 +1,179 @@
+import { useEffect, useMemo, useRef } from 'react'
+import type { MutableRefObject } from 'react'
+import type { Node, Terrain, Floor } from '@/lib/types'
+
+export type Camera={w:number,h:number,scale:number,c:number,s:number,ct:number,st:number,x:number,y:number,height:number,ceiling:number}
+export type RoomCells={id:string;nodes:Node[]}
+export type Picker=(x:number,y:number)=>string|undefined
+export type Road=[Node,Node]
+type V=[number,number,number]
+const vertex=`
+attribute vec3 position, color;
+uniform vec4 bearing;
+uniform vec3 origin;
+uniform vec2 scale, screen;
+varying vec3 tint;
+varying float height;
+void main() {
+  vec3 p = position;
+  p.y -= origin.z;
+  float x = p.z*bearing.x-p.x*bearing.y;
+  float axis = p.z*bearing.y+p.x*bearing.x;
+  float y = axis*bearing.z-p.y*bearing.w;
+  float depth = axis*bearing.w+p.y*bearing.z;
+  gl_Position = vec4((x-origin.x)*scale.x+screen.x, -(y-origin.y)*scale.y+screen.y, -depth*.001, 1.);
+  tint = color;
+  height = p.y;
+}`
+const fragment=`precision mediump float;
+varying vec3 tint;
+varying float height;
+uniform float alpha, ceiling;
+void main() { if(height > ceiling) discard; gl_FragColor=vec4(tint,alpha); }`
+
+function rgb(hex:string):V {return [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255) as V}
+function terrainRows(meshes:Terrain[],lower:boolean,split:boolean,base:V){
+  const vertices:number[]=[]
+  for(const mesh of meshes)for(const tri of mesh.triangles){
+    const [a,b,c]=tri.map(i=>mesh.positions[i])
+    if(split&&((a[1]+b[1]+c[1])/3<1685)!==lower)continue
+    const u=b.map((v,k)=>v-a[k]),v=c.map((v,k)=>v-a[k])
+    let nx=u[1]*v[2]-u[2]*v[1],ny=u[2]*v[0]-u[0]*v[2],nz=u[0]*v[1]-u[1]*v[0]
+    const len=Math.hypot(nx,ny,nz)
+    if(len<.00001)continue
+    nx/=len;ny/=len;nz/=len
+    const tint=mesh.kind==='ground'?base:mesh.kind==='building'?[.78,.78,.78]:[.31,.31,.31]
+    const upward=Math.abs(ny)
+    const shade=mesh.kind==='ground'?.82+upward*.15+Math.abs(nz)*.04:.70+upward*.25+Math.abs(nx)*.14
+    for(const p of [a,b,c])vertices.push(...p,...tint.map(x=>Math.min(1,x*shade)))
+  }
+  return new Float32Array(vertices)
+}
+function roomRows(rooms:RoomCells[],cell:number,highlight?:Set<string>){
+  const vertices:number[]=[]
+  for(const [i,r] of rooms.entries()){
+    if(highlight&&!highlight.has(r.id))continue
+    const id=i+1, color=highlight?[.99,.99,.99]:[id&255,id>>8&255,id>>16&255].map(c=>c/255)
+    const d=cell*.499
+    for(const [,,y] of r.nodes)if(!Number.isFinite(y))throw Error('Invalid room height')
+    for(const [,x,y,z] of r.nodes)for(const [u,v] of [[-d,-d],[d,-d],[d,d],[-d,-d],[d,d],[-d,d]])
+      vertices.push(x+u,y+.045,z+v,...color)
+  }
+  return new Float32Array(vertices)
+}
+function roadRows(segments:Road[],color:V,scale:number){
+  const verts:number[]=[]
+  const paint=(width:number,lift:number,tint:V)=>{
+    const half=width/Math.max(.1,scale)/2
+    const caps=new Set<Node>()
+    for(const [a,b] of segments){
+      const [,ax,ay,az]=a,[,bx,by,bz]=b
+      const dx=bx-ax,dz=bz-az,len=Math.hypot(dx,dz)
+      if(!len)continue
+      const x=-dz*half/len,z=dx*half/len
+      for(const [n,m] of [[a,-1],[a,1],[b,1],[a,-1],[b,1],[b,-1]] as [Node,number][])
+        verts.push(n[1]+x*m,n[2]+lift,n[3]+z*m,...tint)
+      caps.add(a);caps.add(b)
+    }
+    for(const [,x,y,z] of caps)for(let k=0;k<6;k++){
+      const a=k*Math.PI/3,b=(k+1)*Math.PI/3
+      verts.push(x,y+lift,z,...tint,x+half*Math.cos(a),y+lift,z+half*Math.sin(a),...tint,x+half*Math.cos(b),y+lift,z+half*Math.sin(b),...tint)
+    }
+  }
+  paint(5.9,.10,[.99,.99,.99]);paint(3.0,.15,color)
+  return new Float32Array(verts)
+}
+
+function setup(canvas:HTMLCanvasElement){
+  const gl=canvas.getContext('webgl',{alpha:true,antialias:false,depth:true,powerPreference:'low-power'})
+  if(!gl)return
+  function compile(g:WebGLRenderingContext,type:number,source:string){
+    const shader=g.createShader(type)!
+    g.shaderSource(shader,source);g.compileShader(shader)
+    if(!g.getShaderParameter(shader,g.COMPILE_STATUS)){g.deleteShader(shader);return null}
+    return shader
+  }
+  const vs=compile(gl,gl.VERTEX_SHADER,vertex),fs=compile(gl,gl.FRAGMENT_SHADER,fragment)
+  if(!vs||!fs)return
+  const pr=gl.createProgram()!
+  gl.attachShader(pr,vs);gl.attachShader(pr,fs);gl.linkProgram(pr)
+  gl.deleteShader(vs);gl.deleteShader(fs)
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){gl.deleteProgram(pr);return}
+  const pos=gl.getAttribLocation(pr,'position'),rgb=gl.getAttribLocation(pr,'color')
+  const loc=(s:string)=>gl.getUniformLocation(pr,s)
+  const origin=loc('origin'),bearing=loc('bearing'),scale=loc('scale'),screen=loc('screen'),alpha=loc('alpha'),ceiling=loc('ceiling')
+  const slots=Array.from({length:4},()=>({buffer:gl.createBuffer()!,data:null as Float32Array|null}))
+  function bufferAt(n:number,data:Float32Array){
+    const slot=slots[n];gl!.bindBuffer(gl!.ARRAY_BUFFER,slot.buffer)
+    if(slot.data!==data){gl!.bufferData(gl!.ARRAY_BUFFER,data,gl!.STATIC_DRAW);slot.data=data}
+    gl!.enableVertexAttribArray(pos);gl!.enableVertexAttribArray(rgb)
+    gl!.vertexAttribPointer(pos,3,gl!.FLOAT,false,24,0);gl!.vertexAttribPointer(rgb,3,gl!.FLOAT,false,24,12)
+    gl!.drawArrays(gl!.TRIANGLES,0,data.length/6)
+  }
+  const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array,pick?:Float32Array)=>{
+    const dpr=Math.min(1.6,devicePixelRatio||1)
+    const w=Math.max(1,Math.round(cam.w*dpr)),h=Math.max(1,Math.round(cam.h*dpr))
+    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
+    gl.viewport(0,0,w,h);gl.useProgram(pr)
+    gl.disable(gl.DITHER);gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.depthFunc(gl.LEQUAL)
+    gl.disable(gl.BLEND);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+    gl.uniform3f(origin,cam.x,cam.y,cam.height)
+    gl.uniform4f(bearing,cam.c,cam.s,cam.ct,cam.st)
+    gl.uniform2f(scale,cam.scale*2/cam.w,cam.scale*2/cam.h)
+    gl.uniform2f(screen,0,0);gl.uniform1f(alpha,1);gl.uniform1f(ceiling,cam.ceiling-cam.height)
+    if(pick){
+      gl.colorMask(false,false,false,false);bufferAt(0,base);gl.colorMask(true,true,true,true)
+      bufferAt(1,pick)
+    }else{
+      bufferAt(0,base)
+      gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false)
+      gl.uniform1f(alpha,.47)
+      bufferAt(2,selected)
+      gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(alpha,1);bufferAt(3,route)
+    }
+  }
+  const read=(x:number,y:number,cam:Camera)=>{
+    const xx=Math.floor(x*canvas.width/cam.w), yy=canvas.height-1-Math.floor(y*canvas.height/cam.h)
+    if(xx<0||xx>=canvas.width||yy<0||yy>=canvas.height)return 0
+    const bytes=new Uint8Array(4)
+    gl.readPixels(xx,yy,1,1,gl.RGBA,gl.UNSIGNED_BYTE,bytes)
+    return bytes[0]+bytes[1]*256+bytes[2]*65536
+  }
+  return {render,read,dispose:()=>{for(const slot of slots)gl.deleteBuffer(slot.buffer);gl.deleteProgram(pr)}}
+}
+
+export function TerrainView({meshes,floor,lower,camera,road,rooms,marked,cell,pick,onReady,segments,routeColor}:{
+  segments:Road[];routeColor:string;meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
+}){
+  const canvas=useRef<HTMLCanvasElement>(null), gpu=useRef<ReturnType<typeof setup>>(undefined)
+  const land=useMemo(()=>terrainRows(meshes,lower,floor===3,rgb(road)),[meshes,floor,lower,road])
+  const targets=useMemo(()=>roomRows(rooms,cell),[rooms,cell])
+  const ribbons=useMemo(()=>roadRows(segments,rgb(routeColor),camera.scale),[segments,routeColor,camera.scale])
+  const selected=useMemo(()=>roomRows(rooms,cell,marked),[rooms,cell,marked])
+  useEffect(()=>{
+    const c=canvas.current;if(!c)return
+    const init=()=>{gpu.current=setup(c);onReady(!!gpu.current)}
+    const lost=(e:Event)=>{e.preventDefault();gpu.current=undefined;onReady(false)}
+    const restored=()=>{init()}
+    init()
+    c.addEventListener('webglcontextlost',lost)
+    c.addEventListener('webglcontextrestored',restored)
+    return()=>{gpu.current?.dispose();gpu.current=undefined;c.removeEventListener('webglcontextlost',lost);c.removeEventListener('webglcontextrestored',restored)}
+  },[onReady])
+  useEffect(()=>{
+    if(!camera.w||!camera.h)return
+    const c=canvas.current
+    const draw=()=>{if(!document.hidden)gpu.current?.render(camera,land,selected,ribbons)}
+    draw()
+    c?.addEventListener('webglcontextrestored',draw);document.addEventListener('visibilitychange',draw)
+    pick.current=(x,y)=>{
+      if(!gpu.current)return
+      gpu.current.render(camera,land,selected,ribbons,targets)
+      const i=gpu.current.read(x,y,camera)
+      draw()
+      return rooms[i-1]?.id
+    }
+    return()=>{pick.current=null;c?.removeEventListener('webglcontextrestored',draw);document.removeEventListener('visibilitychange',draw)}
+  },[camera,land,selected,targets,rooms,pick,ribbons])
+  return <canvas className="pointer-events-none absolute inset-0 size-full" ref={canvas} data-testid="terrain-model" aria-hidden/>
+}

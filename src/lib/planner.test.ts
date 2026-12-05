@@ -88,11 +88,21 @@ it('orders small selections against the total evacuation cost rather than visiti
   expect(r.seconds).toBeLessThan((1+2*Math.hypot(6,1)+1)/5.2)
 })
 
-it('preserves all 56 numbered room footprints, and aligns the supplied Manor entrance and exit',()=>{
+it('preserves all 56 parent regions, splits chambers, and aligns the Manor entry and exit',()=>{
   const areas=data.areas!
   expect(areas).toHaveLength(56)
   expect([1,2,3].map(f=>areas.filter(a=>a.floor===f).length)).toEqual([27,18,11])
-  expect(new Set(areas.map(a=>a.id))).toEqual(new Set(data.points.filter(p=>p.kind==='room').map(p=>p.id)))
+  expect(new Set(areas.map(a=>a.id))).toEqual(new Set(data.points.filter(p=>p.kind==='room').map(p=>p.id.split('#')[0])))
+  const cells=data.roomCells!
+  expect(Object.keys(cells).length).toBeGreaterThan(56)
+  const assigned=Object.values(cells).flat()
+  expect(new Set(assigned).size).toBe(assigned.length)
+  for(const [id,chunk] of Object.entries(cells)){
+    expect(chunk).toContain(data.points.find(p=>p.id===id)!.node)
+  }
+  expect(cells['Lv1_Core#2']).toBeDefined()
+  expect(cells['Lv1_Storage_Room2#2']).toBeDefined()
+  expect(data.terrain?.[1].some(m=>m.kind==='building'&&m.triangles.length>0)).toBe(true)
   for(const a of areas)for(const [base,top,poly] of a.shapes)expect(top>base&&poly.length>=3).toBe(true)
   const entry=data.points.find(p=>p.id==='manor-arrival')!
   const exit=data.points.find(p=>p.id==='manor-exit')!
@@ -131,4 +141,22 @@ describe('Manor geometry corrections',()=>{
     expect(run.unreachable.map(p=>p.id)).toEqual(expect.arrayContaining(['Lv3_Garden','Lv3_BossOffice']))
     expect(run.tasks.some(t=>t.mode==='gate')).toBe(false)
   })
+})
+
+it('cuts a real same-height wall crossing in 1F, not just edges between heights',()=>{
+  const a=data.nodes.findIndex(n=>n[0]===1&&n[1]===-9.6&&n[2]===42.47&&n[3]===-27.2)
+  const b=data.nodes.findIndex(n=>n[0]===1&&n[1]===-9.6&&n[2]===42.47&&n[3]===-25.6)
+  expect(a).toBeGreaterThan(0)
+  expect(b).toBeGreaterThan(0)
+  expect(topology(data,initial).graph[a].some(e=>e.to===b)).toBe(false)
+})
+it('prefers a known walk over a small reference shortcut and does not enter a one-way dead end',()=>{
+  const fixture:MapData={version:'test',cell:1,nodes:[[2,0,0,0],[2,10,0,0],[2,20,0,0],[2,0,25,0]],
+    walk:[[0,1],[1,2]],links:[['s','e','lift',1,0,'参考捷径',false,true],['s','t','lift',1,0,'去单向死路',false,false]],
+    points:[{id:'s',label:'起点',kind:'spawn',floor:2,node:0,offset:0},{id:'t',label:'断路房间',kind:'room',floor:2,node:3,offset:0},
+      {id:'e',label:'撤离',kind:'exit',exit:'monster',floor:2,node:2,offset:0}]}
+  const plan=planRun(fixture,{...initial,spawn:'s',selected:['t'],exit:'monster'})
+  expect(plan.exit?.id).toBe('e')
+  expect(plan.legs.map(l=>l.mode)).toEqual(['walk','walk'])
+  expect(plan.unreachable.map(p=>p.id)).toEqual(['t'])
 })

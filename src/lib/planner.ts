@@ -1,6 +1,7 @@
 import { FLOOR_NAMES, powerBit } from './types'
 import type { Config, Exit, Floor, MapData, Point, Route, RouteLeg, Task } from './types'
 const SPEED = 5.2 // Internal routing weight only; not an ETA.
+const REFERENCE_PENALTY = 11 // Prefer a known walking connection over a small guessed shortcut.
 type Edge=RouteLeg&{requires?:number}
 type Search={legs:Edge[],seconds:number,power:number}
 type SearchOptions={floorMin:Floor,floorMax:Floor,transit?:boolean,force?:number}
@@ -53,7 +54,7 @@ export function shortest(map:MapData,t:Topology,origin:number,power:number,goals
     for(const edge of t.graph[current]){
       const f=map.nodes[edge.to][0]
       if(f<options.floorMin||f>options.floorMax||((edge.requires??0)&~flags)||options.transit===false&&edge.mode!=='walk')continue
-      const nextFlags=flags|t.bits[edge.to],next=nextFlags*n+edge.to,nextTime=elapsed+edge.sec,nextHops=hops+Number(edge.mode!=='walk')
+      const nextFlags=flags|t.bits[edge.to],next=nextFlags*n+edge.to,nextTime=elapsed+edge.sec+(edge.reference?REFERENCE_PENALTY:0),nextHops=hops+Number(edge.mode!=='walk')
       if(nextTime>times[next] || nextTime===times[next]&&nextHops>=switches[next])continue
       times[next]=nextTime; switches[next]=nextHops;parents[next]=id;links[next]=edge;heap.push([next,nextTime,nextHops])
     }
@@ -96,9 +97,24 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
   const pending=routeTargets(map,c).filter(p=>p.floor>=floor&&!completed.has(p.id))
   const locked=(p:Point)=>p.floor===3&&p.key&&!c.topCard
   route.unreachable.push(...pending.filter(locked))
-  const targets=pending.filter(p=>!locked(p))
+  let targets=pending.filter(p=>!locked(p))
   const powerRequired=floor===1?powerBit(1):0
   const finishGoals=new Set(exits.map(p=>p.node))
+  // Drop objectives on the wrong side of one-way transitions when an
+  // extraction is otherwise available. Reverse adjacency is cheap and kept
+  // off the render thread. This deliberately ignores power for reachability;
+  // the actual route still searches the switch state.
+  const inbound=t.graph.map<number[]>(()=>[])
+  for(const edges of t.graph)for(const e of edges){
+    const a=map.nodes[e.from][0],b=map.nodes[e.to][0]
+    if(a>=floor&&b<=maxFloor&&b>=a)inbound[e.to].push(e.from)
+  }
+  const canExit=new Set(finishGoals),queue=[...finishGoals]
+  for(const node of queue)for(const prev of inbound[node])if(!canExit.has(prev)){canExit.add(prev);queue.push(prev)}
+  if(canExit.has(at)){
+    route.unreachable.push(...targets.filter(p=>!canExit.has(p.node)))
+    targets=targets.filter(p=>canExit.has(p.node))
+  }
   const visit=(p:Point,s:Search)=>{
     append(s)
     route.tasks.push({id:p.id,node:p.node,floor:p.floor,kind:'room',label:p.label})
