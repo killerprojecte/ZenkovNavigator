@@ -138,7 +138,10 @@
   ],
   "walkBridges": [
     {"id": "security-sample-doorway", "floor": 2, "height": 683.62, "fromXZ": [11.2, 60.8], "toXZ": [11.2, 64.0]},
-    {"id": "lab-power-front-threshold", "floor": 2, "height": 683.62, "fromXZ": [9.6, 161.6], "toXZ": [9.6, 164.8], "keepRoomBoundary": true}
+    {"id": "lab-power-front-threshold", "floor": 2, "height": 683.62, "fromXZ": [9.6, 161.6], "toXZ": [9.6, 164.8], "keepRoomBoundary": true},
+    {"id": "lab-research-lower-ramp", "floor": 2, "fromHeight": 681.2, "toHeight": 679.92, "fromXZ": [-57.6, 60.8], "toXZ": [-59.2, 60.8], "ignoreModelWall": true, "keepRoomBoundary": true},
+    {"id": "lab-research-lower-ramp-adjacent", "floor": 2, "fromHeight": 681.2, "toHeight": 679.92, "fromXZ": [-57.6, 62.4], "toXZ": [-59.2, 62.4], "ignoreModelWall": true, "keepRoomBoundary": true}
   ],
+  "evacuationAnchors": {"173200090:201": "monster", "173200098:201": "final"},
   "railMeshes": [["rail01-a", "rail01-b", "Map3D_Spline_Stage_Zenkov1_3_Zipline_01"], ["rail02-a", "rail02-b", "Map3D_Spline_Stage_Zenkov1_3_Zipline_02"]]
 }

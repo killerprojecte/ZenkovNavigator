@@ -306,3 +306,32 @@ it('walks straight through the front corridor to the Laboratory switch rather th
   expect(task?.node).toBe(sw)
   expect(run.legs.slice(0,task?.afterLeg).some(l=>l.from===cell(161.6)&&l.to===cell(164.8))).toBe(true)
 })
+
+it('uses the confirmed lower research ramp as walking in both directions, even in strict mode',()=>{
+  const n=(x:number,y:number,z:number)=>data.nodes.findIndex(a=>a.join(',')===[2,x,y,z].join(','))
+  const pair=[n(-59.2,679.92,60.8),n(-57.6,681.2,60.8)]
+  const nearby=[n(-59.2,679.5,59.2),n(-57.6,679.5,59.2)]
+  const cfg={...initial,allowReference:false}
+  const g=topology(data,cfg),opts={floorMin:2,floorMax:2,transit:false} as const
+  const same=(a:number,b:number,e:readonly number[])=>Math.min(a,b)===e[0]&&Math.max(a,b)===e[1]
+  for(const [a,b] of [pair,[pair[1],pair[0]]]){
+    expect(g.graph[a].find(l=>l.to===b)?.mode).toBe('walk')
+  }
+  expect(g.graph[nearby[0]].some(l=>l.to===nearby[1])).toBe(false)
+  const origin=data.points.find(p=>p.id==='lab-arrival')!.node
+  const room=data.points.find(p=>p.id==='Lv2_ExperimentalArea_06#7')!
+  const walk=shortest(data,g,origin,1,new Set([room.node]),opts)!
+  expect(walk.legs.some(l=>same(l.from,l.to,pair)||same(l.from,l.to,[n(-59.2,679.92,62.4),n(-57.6,681.2,62.4)]))).toBe(true)
+  const r=planRun(data,{...cfg,exit:'monster',selected:[room.id]},origin,1)
+  expect(r.tasks.some(t=>t.id===room.id)).toBe(true)
+  expect(r.legs.every(l=>l.mode==='walk')).toBe(true)
+  expect(r.exit?.id).toBe('173200090:201')
+})
+
+it('allows only the three agreed extraction anchors and never selects encounters',()=>{
+  const exits=data.points.filter(p=>p.kind==='exit')
+  expect(exits.map(p=>[p.id,p.exit]).sort()).toEqual([
+    ['173200090:201','monster'],['173200098:201','final'],['manor-exit','top'],
+  ])
+  expect(data.points.every(p=>!p.label.startsWith('撤离锚点·奇遇'))).toBe(true)
+})

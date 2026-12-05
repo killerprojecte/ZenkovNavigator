@@ -476,3 +476,26 @@ test('laboratory power step draws the front corridor on the same level',async({p
   await page.setViewportSize({width:390,height:844})
   await page.screenshot({path:'test-results/lab-power-mobile.png',fullPage:true})
 })
+
+test('lower research passage stays walkable and monster mode ends at Power Center, never at an encounter',async({page})=>{
+  await page.setViewportSize({width:1440,height:980})
+  await page.goto('/')
+  await page.evaluate(async()=>{
+    const r=await fetch('./data/darkwater.mapdata')
+    const map=await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).json()
+    const origin=map.points.find((p:{id:string})=>p.id==='lab-arrival').node
+    localStorage.setItem('zenkov.run.v2',JSON.stringify({id:'lower-ramp',floor:2,origin,power:1,visited:[],config:{
+      spawn:'spawn:173201202',mode:'selected',selected:['Lv2_ExperimentalArea_06#7'],top:false,topMode:'loot',
+      exit:'monster',allowReference:false,rails:true,lowerRail:false,topCard:false
+    }}))
+  })
+  await page.reload()
+  await expect(page.getByRole('button',{name:/^\d+ 撤离锚点·供电中心$/})).toBeVisible()
+  await expect(page.getByRole('button',{name:'已撤离'})).toBeVisible()
+  const route=page.getByRole('list').filter({has:page.getByRole('button',{name:'已撤离'})})
+  await expect(route.getByText(/奇遇|乘.*电梯/)).toHaveCount(0)
+  await expect(page.getByTestId('tactical-map').locator('[data-route-line]').first()).toHaveAttribute('d',/^M/)
+  await page.screenshot({path:'test-results/lab-ramp-desktop.png',fullPage:true})
+  await page.setViewportSize({width:390,height:844})
+  await page.screenshot({path:'test-results/lab-ramp-mobile.png',fullPage:true})
+})

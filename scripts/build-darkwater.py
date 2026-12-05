@@ -22,10 +22,13 @@ def crosses(a,b,line):
     a,b=(a[1],a[3]),(b[1],b[3])
     if any(max(p[k],q[k])<min(u[k],v[k]) for k in (0,1) for p,q,u,v in [(a,b,c,d),(c,d,a,b)]):return False
     return side(a,b,c)*side(a,b,d)<=0 and side(c,d,a)*side(c,d,b)<=0
+def annotated_cut(a,b):
+    return any(a[0]==cut['floor'] and all(cut['height'][0]<=n[2]<=cut['height'][1] for n in (a,b)) and crosses(a,b,cut['line']) for cut in transit.get('walkCuts',[]))
 @lru_cache(maxsize=None)
 def blocked(i,j):
     a,b=nodes[i],nodes[j]
-    return walls.hit(a,b) or any(a[0]==cut['floor'] and all(cut['height'][0]<=n[2]<=cut['height'][1] for n in (a,b)) and crosses(a,b,cut['line']) for cut in transit.get('walkCuts',[]))
+    return walls.hit(a,b) or annotated_cut(a,b)
+
 
 terrain={}
 for f in (1,2,3):
@@ -85,16 +88,21 @@ for (f,x,z), ids in lookup.items():
             if not viable(i,j) or blocked(i,j):continue
             if dx and dz and any(not any(viable(i,k) and viable(j,k) and not blocked(i,k) and not blocked(j,k) for k in lookup.get(side,[])) for side in [(f,x+dx,z),(f,x,z+dz)]):continue
             edges.append((i,j));parent[root(j)]=root(i)
-# User-annotated same-deck doorway. The ground export leaves a single
-# missing grid column across its sill; do not extrapolate any other gaps.
+# Restore only player-confirmed walking seams. A render-only slab may
+# close over a ramp; only allow an exact adjacent cell pair across that face.
 walk_only_bridges=[]
 for bridge in transit.get('walkBridges',[]):
-    def end(xz):
-        x,z=xz
+    def end(side):
+        x,z=bridge[side+'XZ']
+        y=bridge.get(side+'Height',bridge.get('height'))
         return next(i for i in lookup[bridge['floor'],round(x/STEP),round(z/STEP)]
-                    if abs(nodes[i][2]-bridge['height'])<.1)
-    a,b=end(bridge['fromXZ']),end(bridge['toXZ'])
-    if not viable(a,b) or blocked(a,b):raise ValueError(bridge['id']+' intersects a wall')
+                    if abs(nodes[i][2]-y)<.1)
+    a,b=end('from'),end('to')
+    left,right=nodes[a],nodes[b]
+    override=bridge.get('ignoreModelWall',False)
+    if override and math.dist(left[1::2],right[1::2])>STEP+.01:raise ValueError(bridge['id']+' skips cells')
+    if not viable(a,b) or annotated_cut(left,right) or (not override and walls.hit(left,right)):
+        raise ValueError(bridge['id']+' intersects a wall or changes levels abruptly')
     (walk_only_bridges if bridge.get('keepRoomBoundary') else edges).append(tuple(sorted((a,b))))
     parent[root(b)]=root(a)
 sizes=collections.Counter(root(i) for i in range(len(nodes)))
@@ -131,8 +139,10 @@ for p in points:
     f=(layer_for(p) or {}).get('group',p.get('floor'))
     if not f: continue
     classif= None
-    if id=='173200098:201':kind, classif='exit','final'
-    if kind=='exit' and '奇遇' in p['name']:classif='monster'
+    if id=='173200098:201':kind='exit'
+    if kind=='exit':
+        classif=transit['evacuationAnchors'].get(id)
+        if not classif:continue
     if p.get('doorSubtype')=='reader':
         if id in used_readers:continue
         kind='card'
@@ -239,7 +249,7 @@ for a,b,*_ in links:
     if a not in indexed or b not in indexed:raise ValueError((a,b))
 for rec in records:
     if rec['kind']!='room' or rec['offset']>4:print(rec, 'component',root(rec['node']),sizes[root(rec['node'])])
-print('mesh nodes',len(nodes),'walk links',len(edges),'components',sizes.most_common(24))
+print('mesh nodes',len(nodes),'walk links',len(edges)+len(walk_only_bridges),'components',sizes.most_common(24))
 def protected(n,rule):
     f,x,y,z=n
     xmin,xmax,zmin,zmax=rule['bounds']; low,high=rule['height']
