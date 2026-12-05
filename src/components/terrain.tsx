@@ -78,7 +78,7 @@ function roomRows(rooms:RoomCells[],cell:number,highlight?:Set<string>){
 function roadRows(segments:Road[],scale:number){
   const verts:number[]=[]
   const paint=(nodes:Node[],width:number,lift:number,tint:V)=>{
-    const half=width/Math.max(.1,scale)/2
+    const half=Math.min(2.8,width/Math.max(.1,scale)/2)
     const caps=new Set<Node>()
     for(let i=1;i<nodes.length;i++){
       const a=nodes[i-1],b=nodes[i]
@@ -101,7 +101,7 @@ function roadRows(segments:Road[],scale:number){
 }
 
 function setup(canvas:HTMLCanvasElement){
-  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,powerPreference:'low-power'})
+  const gl=canvas.getContext('webgl',{alpha:true,antialias:true,depth:true,stencil:true,powerPreference:'low-power'})
   if(!gl)return
   function compile(g:WebGLRenderingContext,type:number,source:string){
     const shader=g.createShader(type)!
@@ -137,13 +137,19 @@ function setup(canvas:HTMLCanvasElement){
     gl.uniform2f(scale,cam.scale*2/cam.w,cam.scale*2/cam.h)
     gl.uniform1f(alpha,1);gl.uniform1i(decals,0);gl.uniform1f(ceiling,cam.ceiling-cam.height)
   }
+  const hasStencil=Boolean(gl.getContextAttributes()?.stencil)
   const limits=gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array
   const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array,art?:HTMLCanvasElement,surface?:Float32Array)=>{
     const dpr=Math.min(devicePixelRatio||1,3,Math.sqrt(8_300_000/(cam.w*cam.h)),limits[0]/cam.w,limits[1]/cam.h)
     const w=Math.max(1,Math.round(cam.w*dpr)),h=Math.max(1,Math.round(cam.h*dpr))
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);configure(cam)
+    if(hasStencil){
+      gl.enable(gl.STENCIL_TEST);gl.stencilMask(0xff);gl.clearStencil(0);gl.clear(gl.STENCIL_BUFFER_BIT)
+      gl.stencilFunc(gl.ALWAYS,1,0xff);gl.stencilOp(gl.KEEP,gl.KEEP,gl.REPLACE)
+    }
     bufferAt(0,base)
+    if(hasStencil){gl.stencilFunc(gl.EQUAL,1,0xff);gl.stencilOp(gl.KEEP,gl.KEEP,gl.KEEP)}
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false)
     gl.uniform1f(alpha,.22);bufferAt(2,selected)
     gl.disable(gl.BLEND);gl.depthMask(true);gl.uniform1f(alpha,1);bufferAt(3,route)
@@ -160,6 +166,7 @@ function setup(canvas:HTMLCanvasElement){
       gl.enable(gl.BLEND);gl.depthMask(false);gl.uniform1i(decals,1);bufferAt(4,surface)
       gl.uniform1i(decals,0);gl.depthMask(true);gl.disable(gl.BLEND)
     }
+    gl.disable(gl.STENCIL_TEST)
   }
   // A single non-MSAA pixel keeps room IDs exact at triangle edges and
   // doesn't overwrite (or force a second redraw of) the onscreen map.

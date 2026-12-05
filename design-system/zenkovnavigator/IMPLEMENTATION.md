@@ -8,7 +8,7 @@ The pinned UI UX Pro Max workflow generates the reference brief and shadcn / acc
 - A tilted orthographic camera renders the source 3D model, physically separated room floors, and depth-tested paths. There are no permanent region borders. Manor sections remain separate and energy/lab support height cutaway. The route popup auto-fits the current section, supports a separate preview of the other section and labels planned targets with route step numbers where space permits.
 - No automatic scrolling or repaint loop. Movement confirmation or manual layer change updates the picture; all steps remain scrollable.
 
-- Desktop drags with left to pan and right to orbit; touch uses the explicit orbit toggle. Use one fixed camera pivot and no ease-in-out on anchored pins.
+- Desktop left-drag orbits and right-drag pans; touch orbits by default and can switch to panning. Fit the selected segment after resizing or focusing it. The step list scrolls independently. Use one fixed camera pivot and no ease-in-out on anchored pins.
 
 - Walking segments use the same step number and ink as the instructions. Use a contrast outline, sequenced arrows, alternate lanes only on shared walk edges, and a step-only view on both map and overlay. No new route edges or artificial detours are introduced by the presentation.
 

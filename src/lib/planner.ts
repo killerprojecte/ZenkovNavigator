@@ -3,13 +3,13 @@ import type { Config, Exit, Floor, MapData, Point, Route, RouteLeg, Task } from 
 const SPEED = 5.2 // Internal routing weight only; not an ETA.
 const REFERENCE_PENALTY = 11 // Prefer a known walking connection over a small guessed shortcut.
 type Edge=RouteLeg&{requires?:number}
-type Search={legs:Edge[],seconds:number,power:number}
+type Search={legs:Edge[],seconds:number,power:number,otherDeckEntries:number}
 type SearchOptions={floorMin:Floor,floorMax:Floor,transit?:boolean,force?:number}
-type Topology={graph:Edge[][],points:Map<string,Point>,bits:Uint8Array}
-type Entry=[number,number,number]
+type Topology={graph:Edge[][],points:Map<string,Point>,bits:Uint8Array,walkDeck:Int32Array,portalNodes:Set<number>}
+type Entry=[number,number,number,number]
 class Heap {
   rows:Entry[]=[]
-  before(a:Entry,b:Entry){return a[1]<b[1] || (a[1]===b[1] && a[2]<b[2])}
+  before(a:Entry,b:Entry){return a[3]<b[3] || a[3]===b[3]&&(a[1]<b[1] || a[1]===b[1]&&a[2]<b[2])}
   push(x:Entry){let i=this.rows.length;this.rows.push(x);while(i>0){const p=(i-1)>>1;if(!this.before(x,this.rows[p]))break;this.rows[i]=this.rows[p];i=p}this.rows[i]=x}
   pop(){const root=this.rows[0],v=this.rows.pop();if(!v||!this.rows.length)return root;let i=0;while(i*2+1<this.rows.length){let k=i*2+1;if(k+1<this.rows.length&&this.before(this.rows[k+1],this.rows[k]))k++;if(!this.before(this.rows[k],v))break;this.rows[i]=this.rows[k];i=k}this.rows[i]=v;return root}
 }
@@ -31,32 +31,47 @@ export function topology(map:MapData,c:Config):Topology {
   }
   for(const [a,b,mode,sec,requires,label,both,reference] of map.links){
     const x=points.get(a),y=points.get(b); if(!x||!y)throw new Error('unresolved transit')
-    if(sec<0)throw new Error('negative transit cost')
+    if(sec<0||mode==='lift'&&sec<=0||mode==='finalLift'&&sec!==0)throw new Error('negative transit cost')
     if((reference&&!c.allowReference)||(mode==='rail'&&(!c.rails||a.startsWith('rail02')&&!c.lowerRail))||(!c.topCard&&(mode==='gate'||x.floor!==y.floor&&y.floor===3)))continue
     graph[x.node].push({from:x.node,to:y.node,mode,sec,requires,label,reference})
     if(both)graph[y.node].push({from:y.node,to:x.node,mode,sec,requires,label,reference})
   }
-  return {graph,points,bits}
+  const walkDeck=new Int32Array(graph.length).fill(-1)
+  for(let i=0;i<graph.length;i++){
+    if(walkDeck[i]>=0)continue
+    const queue=[i];walkDeck[i]=i
+    for(const at of queue)for(const e of graph[at]){
+      if(e.mode==='walk'&&walkDeck[e.to]<0){walkDeck[e.to]=i;queue.push(e.to)}
+    }
+  }
+  const portalNodes=new Set(map.points.filter(p=>p.kind==='portal'&&graph[p.node].some(e=>e.mode==='finalLift')).map(p=>p.node))
+  return {graph,points,bits,walkDeck,portalNodes}
 }
 export function shortest(map:MapData,t:Topology,origin:number,power:number,goals:Set<number>,options:SearchOptions):Search|null{
   const n=map.nodes.length, states=n*8, times=new Float64Array(states).fill(Infinity), switches=new Int32Array(states).fill(2**30)
+  const deck=t.walkDeck[origin],samePortal=[...t.portalNodes].some(p=>t.walkDeck[p]===deck)
+  const priorities=new Int32Array(states).fill(2**30)
   const parents=new Int32Array(states).fill(-1), links:(Edge|undefined)[]=new Array(states),heap=new Heap()
   const seed=(power|t.bits[origin])*n+origin
-  times[seed]=0; switches[seed]=0; heap.push([seed,0,0])
+  times[seed]=0; switches[seed]=0;priorities[seed]=0;heap.push([seed,0,0,0])
   while(heap.rows.length){
-    const [id,elapsed,hops]=heap.pop(), current=id%n, flags=Math.floor(id/n)
-    if(elapsed!==times[id]||hops!==switches[id])continue
+    const [id,elapsed,hops,priority]=heap.pop(), current=id%n, flags=Math.floor(id/n)
+    if(elapsed!==times[id]||hops!==switches[id]||priority!==priorities[id])continue
     if(goals.has(current)&&!( (options.force??0)&~flags )){
       const legs:Edge[]=[]
       for(let key=id;parents[key]>=0;key=parents[key])legs.push(links[key]!)
-      return {legs:legs.reverse(),seconds:elapsed,power:flags}
+      return {legs:legs.reverse(),seconds:elapsed,power:flags,otherDeckEntries:priority}
     }
     for(const edge of t.graph[current]){
       const f=map.nodes[edge.to][0]
       if(f<options.floorMin||f>options.floorMax||((edge.requires??0)&~flags)||options.transit===false&&edge.mode!=='walk')continue
       const nextFlags=flags|t.bits[edge.to],next=nextFlags*n+edge.to,nextTime=elapsed+edge.sec+(edge.reference?REFERENCE_PENALTY:0),nextHops=hops+Number(edge.mode!=='walk')
-      if(nextTime>times[next] || nextTime===times[next]&&nextHops>=switches[next])continue
-      times[next]=nextTime; switches[next]=nextHops;parents[next]=id;links[next]=edge;heap.push([next,nextTime,nextHops])
+      // When already on a deck with a walkable entrance, don't take an
+      // ordinary lift just to board an entrance on another deck. Returning
+      // from the hall through a different entrance remains a free shortcut.
+      const nextPriority=priority+Number(samePortal&&edge.mode==='finalLift'&&t.portalNodes.has(current)&&t.walkDeck[current]!==deck)
+      if(nextPriority>priorities[next]||nextPriority===priorities[next]&&(nextTime>times[next]||nextTime===times[next]&&nextHops>=switches[next]))continue
+      times[next]=nextTime;switches[next]=nextHops;priorities[next]=nextPriority;parents[next]=id;links[next]=edge;heap.push([next,nextTime,nextHops,nextPriority])
     }
   }
   return null
@@ -127,7 +142,7 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
   // visiting the nearest room and discovering an expensive last leg. The bitset
   // state includes switch progress; an unpowered entry cannot become a shortcut.
   if(targets.length>0 && targets.length<=5 && finishGoals.size){
-    type Order={steps:{goal:Point,path:Search}[],finish:Search,seconds:number}
+    type Order={steps:{goal:Point,path:Search}[],finish:Search,seconds:number,otherDeckEntries:number}
     const full=(1<<targets.length)-1, routes=new Map<string,Search|null>(), memo=new Map<string,Order|null>()
     const go=(from:number,flags:number,goal:number,required:number)=>{
       const key=[from,flags,goal,required].join(':')
@@ -142,7 +157,7 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
       if(memo.has(key))return memo.get(key)??null
       if(seen===full){
         const finish=go(from,flags,-1,powerRequired)
-        return finish?{steps:[],finish,seconds:finish.seconds}:null
+        return finish?{steps:[],finish,seconds:finish.seconds,otherDeckEntries:finish.otherDeckEntries}:null
       }
       const f=Math.min(...targets.filter((_,i)=>!(seen&(1<<i))).map(p=>p.floor))
       let best:Order|null=null
@@ -152,7 +167,8 @@ export function planRun(map:MapData,c:Config,origin?:number,startPower=0,visited
         const path=go(from,flags,i,0);if(!path)continue
         const tail=solve(goal.node,path.power,seen|(1<<i));if(!tail)continue
         const seconds=path.seconds+tail.seconds
-        if(!best||seconds<best.seconds)best={steps:[{goal,path},...tail.steps],finish:tail.finish,seconds}
+        const otherDeckEntries=path.otherDeckEntries+tail.otherDeckEntries
+        if(!best||otherDeckEntries<best.otherDeckEntries||otherDeckEntries===best.otherDeckEntries&&seconds<best.seconds)best={steps:[{goal,path},...tail.steps],finish:tail.finish,seconds,otherDeckEntries}
       }
       memo.set(key,best);return best
     }

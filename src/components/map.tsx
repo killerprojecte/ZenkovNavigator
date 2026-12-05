@@ -4,12 +4,13 @@ import { Button } from '@/components/ui/button'
 import { TerrainView } from '@/components/terrain'
 import type { SurfaceMark } from '@/components/surface-marks'
 import type { Picker, RoomCells, Road } from '@/components/terrain'
-import { directionalArrows, numberedTasks, routeOutline, segmentColor, walkStrokes } from '@/lib/route-ink'
+import { directionalArrows, numberedTasks, routeOutline, segmentColor, transferStrokes, walkStrokes } from '@/lib/route-ink'
 import type { MapData, Floor, Point, Route, Node } from '@/lib/types'
 
 export type MapView={angle:number,tilt:number,zoom:number,panX:number,panY:number}
 export type MapLevel='main'|'lower'
 export const DEFAULT_VIEW:MapView={angle:0,tilt:29,zoom:1,panX:0,panY:0}
+export const MIN_TILT=0, MAX_TILT=78
 export const LOWER_HEIGHT=1685
 export const onLevel=(n:Node,f:Floor,level:MapLevel)=>n[0]===f&&(f!==3||(level==='lower')===(n[2]<LOWER_HEIGHT))
 const marker=(file:string)=>import.meta.env.BASE_URL+'markers/'+file
@@ -24,7 +25,18 @@ type XY=[number,number]
 const rounded=(x:number)=>Math.round(x*100)/100
 export function TacticalMap(p:Props){
   const {data,floor,level,view,route,fitRoute,compact}=p
-  const ceiling=p.ceiling??2200
+  const transfers=useMemo(()=>transferStrokes(route,data),[route,data])
+  const focusNodes=useMemo(()=>{
+    if(p.focusedStep===undefined)return []
+    const visible=(n:Node)=>onLevel(n,floor,level)
+    const step=numberedTasks(route).find(q=>q.step===p.focusedStep)?.task
+    const walk=walkStrokes(route,data.nodes,visible,1,false).filter(s=>s.step===p.focusedStep).flatMap(s=>s.nodes)
+    const links=transfers.filter(t=>t.step===p.focusedStep).flatMap(t=>[t.from,t.to,...t.rail??[]]).filter(visible)
+    return [...walk,...links,...(step&&visible(data.nodes[step.node])?[data.nodes[step.node]]:[])]
+  },[route,data,floor,level,p.focusedStep,transfers])
+  // Reveal a selected lower-level segment without painting it through a roof.
+  const high=focusNodes.reduce((h,n)=>Math.max(h,n[2]),-Infinity)
+  const ceiling=p.ceiling??(Number.isFinite(high)&&floor!==3?high+5:2200)
   const svg=useRef<SVGSVGElement>(null),[size,setSize]=useState({w:0,h:0}),[gpu,setGPU]=useState(false)
   const picker=useRef<Picker|null>(null)
   const drag=useRef<{x:number,y:number,view:MapView,moved:boolean,rotate:boolean,pointer:number}|null>(null)
@@ -65,7 +77,8 @@ export function TacticalMap(p:Props){
   const ft=DEFAULT_VIEW.tilt*Math.PI/180, fct=Math.cos(ft),fst=Math.sin(ft)
   const coord=(x:number,y:number,z:number):XY=>[x*s-z*c,(z*s+x*c)*ct-(y-centerHeight)*st]
   const box=useMemo(()=>{
-    const targets=fitRoute?[
+    const targets=focusNodes.length?focusNodes:fitRoute?[
+      ...transfers.flatMap(t=>t.rail?.filter(n=>onLevel(n,floor,level))??[]),
       ...pathLegs.flatMap(l=>[data.nodes[l.from],data.nodes[l.to]]),
       ...(route?.tasks??[]).map(t=>data.nodes[t.node]).filter(n=>onLevel(n,floor,level)),
       ...(p.origin!==undefined&&onLevel(data.nodes[p.origin],floor,level)?[data.nodes[p.origin]]:[]),
@@ -73,12 +86,13 @@ export function TacticalMap(p:Props){
     ]:[]
     let lx=Infinity,ly=Infinity,hx=-Infinity,hy=-Infinity
     const include=(x:number,y:number,z:number)=>{const a=x*fs-z*fc,b=(z*fs+x*fc)*fct-(y-centerHeight)*fst;lx=Math.min(lx,a);ly=Math.min(ly,b);hx=Math.max(hx,a);hy=Math.max(hy,b)}
-    for(const n of targets.length>1?targets:nodes)include(n[1],n[2],n[3])
-    if(targets.length<=1)for(const m of data.terrain?.[floor]??[])for(const [x,y,z] of m.positions)
+    const hasFit=focusNodes.length>0||targets.length>1
+    for(const n of hasFit?targets:nodes)include(n[1],n[2],n[3])
+    if(!hasFit)for(const m of data.terrain?.[floor]??[])for(const [x,y,z] of m.positions)
       if(y<=ceiling&&(floor!==3||(y<LOWER_HEIGHT)===(level==='lower')))include(x,y,z)
     if(!Number.isFinite(lx))return {x:0,y:0,w:1,h:1}
-    return {x:(lx+hx)/2,y:(ly+hy)/2,w:Math.max(hx-lx+data.cell,14),h:Math.max(hy-ly+data.cell,14)}
-  },[data,floor,level,ceiling,nodes,route,pathLegs,rooms,planned,fitRoute,fc,fs,fct,fst,centerHeight,p.origin])
+    return {x:(lx+hx)/2,y:(ly+hy)/2,w:Math.max(hx-lx+data.cell,focusNodes.length?25:14),h:Math.max(hy-ly+data.cell,focusNodes.length?25:14)}
+  },[data,floor,level,ceiling,nodes,route,pathLegs,rooms,planned,fitRoute,focusNodes,transfers,fc,fs,fct,fst,centerHeight,p.origin])
   const pad=compact?22:30, scale=Math.max(.1,Math.min((w-2*pad)/box.w,(h-2*pad)/box.h))*view.zoom
   const pivotX=box.x*fs+box.y/fct*fc,pivotZ=-box.x*fc+box.y/fct*fs
   const [baseX,baseY]=coord(pivotX,centerHeight,pivotZ)
@@ -88,12 +102,15 @@ export function TacticalMap(p:Props){
   const camera=useMemo(()=>({w,h,scale,c,s,ct,st,x:centerX,y:centerY,height:centerHeight,ceiling}),[w,h,scale,c,s,ct,st,centerX,centerY,centerHeight,ceiling])
   const numbered=numberedTasks(route).filter(({task})=>onLevel(data.nodes[task.node],floor,level)&&data.nodes[task.node][2]<=ceiling)
   const steps=numbered.map(v=>v.task)
-  const segments=useMemo<(Road&{step:number})[]>(()=>walkStrokes(route,data.nodes,n=>onLevel(n,floor,level)&&n[2]<=ceiling,scale,!!compact)
-    .filter(s=>p.focusedStep===undefined||s.step===p.focusedStep)
+  const segments=useMemo<(Road&{step:number})[]>(()=>{
+    const visible=(n:Node)=>onLevel(n,floor,level)&&n[2]<=ceiling
+    const walking=walkStrokes(route,data.nodes,visible,scale,!!compact)
+    const rail=transfers.flatMap(t=>t.rail?.every(visible)?[{step:t.step,nodes:t.rail,shared:false}]:[])
+    return [...walking,...rail].filter(s=>p.focusedStep===undefined||s.step===p.focusedStep)
     .map(s=>{
       const ink=segmentColor(s.step,dark,p.color)
       return {step:s.step,nodes:s.nodes,ink,outline:routeOutline(ink),width:s.shared?(compact?1.9:2.2):(compact?3:3.6)}
-    }),[route,data.nodes,floor,level,ceiling,scale,compact,p.focusedStep,dark,p.color])
+    })},[route,data.nodes,floor,level,ceiling,scale,compact,p.focusedStep,dark,p.color,transfers])
   const rankedPins=points.filter(q=>{
     if(q.kind==='exit')return shownExit(q)&&(!compact||route?.exit?.id===q.id)
     if(q.kind==='room')return !compact&&(q.key||p.names)
@@ -115,12 +132,17 @@ export function TacticalMap(p:Props){
   const markers:{step:number;position:XY;ink:string;outline:string;node:Node}[]=[]
   for(const {task,step} of numbered){
     if((task.kind!=='room'&&!segments.some(s=>s.step===step))||p.focusedStep!==undefined&&p.focusedStep!==step)continue
-    const position=px(data.nodes[task.node]),[x,y]=position
-    if(x<10||x>w-10||y<10||y>h-10||[...markers.map(m=>m.position),...pins.map(q=>q.at)].some(([u,v])=>Math.hypot(x-u,y-v)<16))continue
+    const position=px(data.nodes[task.node]);const [x,y]=position
+    if(p.focusedStep===undefined&&[...markers.map(m=>m.position),...pins.map(q=>q.at)].some(([u,v])=>Math.hypot(x-u,y-v)<16))continue
     const ink=segmentColor(step,dark,p.color)
     markers.push({step,position,ink,outline:routeOutline(ink),node:data.nodes[task.node]})
   }
-  const occupied=[...pins.map(q=>q.at),...markers.map(q=>q.position)]
+  const transferBadges=transfers.filter(t=>p.focusedStep===undefined||t.step===p.focusedStep).flatMap(t=>{
+    const ink=segmentColor(t.step,dark,p.color)
+    return [t.from,t.to].flatMap(node=>onLevel(node,floor,level)&&node[2]<=ceiling?[{step:t.step,position:px(node),ink,outline:routeOutline(ink),node}]:[])
+  })
+  const badges=[...markers.filter(m=>!transferBadges.some(t=>t.step===m.step&&t.node===m.node)),...transferBadges]
+  const occupied=[...pins.map(q=>q.at),...badges.map(q=>q.position)]
   for(const {s,points} of drawn){
     const phase=.30+.12*(s.step%4)
     // Space arrows along the actual ground path, not the flattened preview.
@@ -149,7 +171,7 @@ export function TacticalMap(p:Props){
     if(onLevel(node,floor,level)&&node[2]<=ceiling)decals.push({node,pixels:13,style:{kind:'dot',color:halo,edge:ink}})
   }
   for(const a of arrows)decals.push({node:a.node,direction:a.direction,pixels:compact?13:15,style:{kind:'arrow',color:a.ink,edge:a.outline}})
-  for(const m of markers)decals.push({node:m.node,pixels:compact?18:21,style:{kind:'text',color:m.ink,edge:m.outline,detail:String(m.step)}})
+  for(const m of badges)decals.push({node:m.node,pixels:compact?18:21,style:{kind:'text',color:m.ink,edge:m.outline,detail:String(m.step)}})
   const groundRoads=useMemo(()=>[...segments,...gates.flatMap(g=>{
     const [a,b]=g.nodes, t=(s:number):Node=>[a[0],a[1]+(b[1]-a[1])*s,a[2]+(b[2]-a[2])*s,a[3]+(b[3]-a[3])*s]
     return [[0,.23],[.39,.61],[.77,1]].map(([from,to])=>({nodes:[t(from),t(to)],ink:g.ink,outline:routeOutline(g.ink),width:2.2}))
@@ -183,12 +205,12 @@ export function TacticalMap(p:Props){
     const q=id&&byId.get(id);if(q)p.onPoint(q)
   }
   const iconFor=(q:Point)=>q.kind==='lift'?ArrowDownToLine:q.kind==='exit'?DoorOpen:q.kind==='power'?Zap:q.kind==='arrival'?Flag:MapPin
-  return <div role="region" aria-label={(compact?'小窗':'黑水基地')+'地图'} className={'relative size-full touch-none overflow-hidden bg-muted '+(orbit?'cursor-grab':'')}
+  return <div role="region" aria-label={(compact?'小窗':'黑水基地')+'地图'} className="relative size-full touch-none overflow-hidden bg-muted cursor-grab active:cursor-grabbing"
     onContextMenu={e=>e.preventDefault()}
     onPointerDown={e=>{
       if(!e.isPrimary||e.button!==0&&e.button!==2||(e.target as Element).closest('[data-map-control]'))return
       suppressClick.current=false
-      drag.current={x:e.clientX,y:e.clientY,view,moved:false,rotate:e.button===2||orbit,pointer:e.pointerId}
+      drag.current={x:e.clientX,y:e.clientY,view,moved:false,rotate:e.pointerType==='mouse'?e.button===0:!orbit,pointer:e.pointerId}
     }}
     onPointerMove={e=>{
       const d=drag.current;if(!d||d.pointer!==e.pointerId||!e.buttons)return
@@ -197,7 +219,7 @@ export function TacticalMap(p:Props){
       if(!d.moved){d.moved=true;suppressClick.current=true;e.currentTarget.setPointerCapture(e.pointerId)}
       if(d.rotate){
         const angle=((Math.round(d.view.angle-x*.48)+180)%360+360)%360-180
-        p.onView({...d.view,angle,tilt:Math.max(5,Math.min(50,Math.round(d.view.tilt+y*.25)))})
+        p.onView({...d.view,angle,tilt:Math.max(MIN_TILT,Math.min(MAX_TILT,Math.round(d.view.tilt+y*.25)))})
       }else p.onView({...d.view,panX:d.view.panX+x,panY:d.view.panY+y})
     }}
     onPointerUp={e=>{
@@ -206,10 +228,11 @@ export function TacticalMap(p:Props){
       drag.current=null
     }}
     onPointerCancel={()=>{drag.current=null;suppressClick.current=false}}
+    onLostPointerCapture={()=>{drag.current=null}}
     onClickCapture={e=>{if(suppressClick.current&&e.detail){e.preventDefault();e.stopPropagation();suppressClick.current=false}}}>
     {data.terrain&&<TerrainView meshes={data.terrain[floor]} camera={camera} floor={floor} lower={level==='lower'} road={roadColor} dark={dark} rooms={rooms} marked={marked} cell={data.cell} pick={picker} onReady={setGPU} segments={groundRoads} decals={decals}/>}
     <svg ref={svg} data-testid={compact?'overlay-map':'tactical-map'} data-model={gpu?'3d':'software'} data-angle={view.angle} data-tilt={view.tilt}
-      viewBox={`0 0 ${w||1} ${h||1}`} className="absolute inset-0 size-full select-none active:cursor-grabbing" aria-label="可拖动的立体地图">
+      viewBox={`0 0 ${w||1} ${h||1}`} preserveAspectRatio="none" className="absolute inset-0 size-full select-none active:cursor-grabbing" aria-label="可拖动的立体地图">
       {!gpu&&<g pointerEvents="none">{fallback.map(({v,color},i)=><path key={i} fill={color} d={'M'+v.map(pos=>project(...pos).map(rounded).join(',')).join('L')+'Z'}/>)}</g>}
       {rooms.map(r=>{
         const point=byId.get(r.id)!,[x,y]=px(data.nodes[point.node])
@@ -234,15 +257,15 @@ export function TacticalMap(p:Props){
           strokeWidth={1.2} strokeLinejoin="round" transform={`translate(${rounded(x)} ${rounded(y)}) rotate(${rounded(angle)})`}/>)}
       </g>
       {!gpu&&p.origin!==undefined&&onLevel(data.nodes[p.origin],floor,level)&&<circle cx={px(data.nodes[p.origin])[0]} cy={px(data.nodes[p.origin])[1]} r={5} fill={halo} stroke={ink} strokeWidth={2.5}><title>当前位置</title></circle>}
-      {!gpu&&markers.map(({step,position:[x,y],ink,outline})=><g key={step} pointerEvents="none">
+      {badges.map(({step,position:[x,y],ink,outline},i)=><g key={step+':'+i} data-step-anchor={step} visibility={gpu?'hidden':undefined} pointerEvents="none">
         <circle cx={x} cy={y} r={step>99?9:7.3} fill={ink} stroke={outline} strokeWidth={1.4}/>
         <text x={x} y={y+.2} dominantBaseline="central" textAnchor="middle" fontWeight={700} fontSize={8.4} fill={outline}>{step}</text>
       </g>)}
       {!gpu&&compact&&steps.filter(t=>t.kind!=='room'&&t.kind!=='exit'&&!pins.some(({q})=>(q.kind==='portal'||q.kind==='lift')&&q.node===t.node)).map((t,i)=><circle key={t.id+':'+i} cx={px(data.nodes[t.node])[0]} cy={px(data.nodes[t.node])[1]} r={3.4} fill={ink} stroke={halo} strokeWidth={1.5}><title>{t.label}</title></circle>)}
     </svg>
     <Button data-map-control type="button" size="icon-sm" variant={orbit?'default':'outline'} aria-pressed={orbit}
-      aria-label="拖动旋转地图" title="拖动旋转，也可用鼠标右键拖动"
-      className="absolute right-2 bottom-2 z-10 bg-background/90 text-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={()=>setOrbit(x=>!x)}><Orbit/></Button>
+      aria-label="切换触屏平移" title="触屏切换旋转与平移；鼠标左键旋转、右键平移"
+      className="absolute right-2 bottom-2 z-10 bg-background/90 [@media(pointer:fine)]:hidden text-foreground aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={()=>setOrbit(x=>!x)}><Orbit/></Button>
     {pins.map(({q,at:[x,y]})=>{
       const icon=pinImage(q)
       const Icon=iconFor(q), card=q.key||q.kind==='card', active=marked.has(q.id)||p.spawn===q.id||p.focus===q.node

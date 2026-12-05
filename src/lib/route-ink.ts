@@ -1,4 +1,4 @@
-import type { Node, Route, Task } from './types'
+import type { MapData, Node, Route, Task } from './types'
 
 const PALETTES={
   light:['#0758c9','#9c4600','#00745a','#7137b5','#a62256','#005d78'],
@@ -98,4 +98,21 @@ export function directionalArrows(points:XY[],spacing:number,phase=.52){
     arrows.push({at:[x+(u-x)*fract,y+(v-y)*fract],angle:Math.atan2(v-y,u-x)*180/Math.PI,edge:i,fraction:fract})
   }
   return arrows
+}
+
+// Transfers aren't walking routes: only a rail has a continuous physical
+// trace. A lift/portal has two map anchors, never a line through empty space.
+export function transferStrokes(route:Route|undefined,map:MapData){
+  const rails=new Map<string,Node[]>(),points=new Map(map.points.map(p=>[p.id,p.node]))
+  for(const [key,path] of Object.entries(map.railPaths??{})){
+    const [a,b]=key.split('|'),from=points.get(a),to=points.get(b)
+    if(from===undefined||to===undefined)continue
+    rails.set(from+':'+to,path);rails.set(to+':'+from,[...path].reverse())
+  }
+  return numberedTasks(route).flatMap(({task,step})=>{
+    if(task.kind!=='link'||task.mode==='gate')return []
+    const edge=route?.legs[task.afterLeg??Number(task.id.split(':')[1])]
+    if(!edge)return []
+    return [{step,from:map.nodes[edge.from],to:map.nodes[edge.to],rail:edge.mode==='rail'?rails.get(edge.from+':'+edge.to):undefined}]
+  })
 }

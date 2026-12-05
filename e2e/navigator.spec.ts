@@ -145,7 +145,7 @@ test('clicks physical floor cells on 3D terrain, not old region boxes',async({pa
   }
 })
 
-test('fixed marker anchors pan with the model, right-drag orbits, and the map suppresses its context menu',async({page})=>{
+test('fixed marker anchors pan with the model, right-drag pans, left-drag orbits, and the map suppresses its context menu',async({page})=>{
   await page.setViewportSize({width:1440,height:980})
   await page.goto('/')
   const region=page.getByRole('region',{name:'黑水基地地图'})
@@ -179,7 +179,7 @@ test('fixed marker anchors pan with the model, right-drag orbits, and the map su
   const before=Number(await marker.getAttribute('cx'))
   expect(box&&pin).toBeTruthy()
   const x=box!.x+70,y=box!.y+70
-  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+55,y+32,{steps:5});await page.mouse.up()
+  await page.mouse.move(x,y);await page.mouse.down({button:'right'});await page.mouse.move(x+55,y+32,{steps:5});await page.mouse.up({button:'right'})
   expect(Number(await marker.getAttribute('cx'))-before).toBeCloseTo(55,3)
   const panned=await cards.first().boundingBox()
   expect(panned!.x-pin!.x).toBeCloseTo(55,3)
@@ -189,9 +189,9 @@ test('fixed marker anchors pan with the model, right-drag orbits, and the map su
   expect(Math.abs(paintedAfter.y-paintedBefore.y-32)).toBeLessThan(2.2)
   expect(await map.evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(false)
   expect(await page.locator('h1').evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(true)
-  await page.mouse.move(x,y);await page.mouse.down({button:'right'});await page.mouse.move(x+110,y+65,{steps:6});await page.mouse.up({button:'right'})
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+110,y+300,{steps:6});await page.mouse.up()
   await expect(map).not.toHaveAttribute('data-angle','0')
-  await expect(map).not.toHaveAttribute('data-tilt','29')
+  await expect(map).toHaveAttribute('data-tilt','78')
   await page.getByRole('button',{name:'复位地图',exact:true}).click()
   await expect(map).toHaveAttribute('data-angle','0')
   const card=cards.first()
@@ -250,8 +250,9 @@ test('high-DPI uses a native backing store and touch-layout rotation is availabl
     await expect(map).toHaveAttribute('data-model','3d')
     const ratio=await page.getByTestId('terrain-model').evaluate((c:HTMLCanvasElement)=>c.width/c.getBoundingClientRect().width)
     expect(ratio).toBeCloseTo(3,2)
-    const b=page.getByRole('button',{name:'拖动旋转地图'})
+    const b=page.getByRole('button',{name:'切换触屏平移'})
     await b.tap();await expect(b).toHaveAttribute('aria-pressed','true')
+    await b.tap();await expect(b).toHaveAttribute('aria-pressed','false')
     const box=(await map.boundingBox())!
     const devtools=await ctx.newCDPSession(page)
     await devtools.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+60,y:box.y+70}]})
@@ -330,6 +331,15 @@ test('main window can close the route popup and leaving the main page closes it'
   await open.click()
   const pop=await first
   await expect(pop.getByRole('button',{name:'关闭小窗'})).toBeVisible()
+  for(const size of [{width:330,height:300},{width:770,height:525}]){
+    await pop.setViewportSize(size)
+    const canvas=pop.getByTestId('terrain-model')
+    await expect(canvas).toBeVisible()
+    await expect.poll(()=>canvas.evaluate((c:HTMLCanvasElement)=>Math.abs(c.width-c.clientWidth))).toBeLessThanOrEqual(1)
+    expect(await pop.evaluate(()=>({w:document.documentElement.scrollWidth,h:document.documentElement.scrollHeight}))).toEqual({w:size.width,h:size.height})
+    const bounds=await canvas.boundingBox()
+    expect(bounds!.height).toBeGreaterThan(size.height*.60)
+  }
   const close=pop.waitForEvent('close')
   await page.getByRole('button',{name:'收起小窗'}).click()
   await close
@@ -340,4 +350,36 @@ test('main window can close the route popup and leaving the main page closes it'
   const closed=other.waitForEvent('close')
   await page.reload()
   await closed
+})
+
+
+test('an actual laboratory run exposes the pictured elevator and research steps without floating connectors',async({page})=>{
+  await page.setViewportSize({width:1440,height:980})
+  await page.emulateMedia({colorScheme:'dark'})
+  await page.goto('/')
+  await page.evaluate(async()=>{
+    const r=await fetch('./data/darkwater.mapdata')
+    const map=await new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).json()
+    const origin=map.points.find((p:{id:string})=>p.id==='lab-arrival').node
+    localStorage.setItem('zenkov.run.v2',JSON.stringify({id:'lab-regression',floor:2,origin,power:1,visited:[],config:{
+      spawn:'spawn:173201202',mode:'selected',selected:['Lv2_Prison_Area_05','Lv2_ExperimentalArea_02'],top:false,topMode:'loot',
+      exit:'monster',allowReference:true,rails:true,lowerRail:false,topCard:false
+    }}))
+  })
+  await page.reload()
+  const map=page.getByTestId('tactical-map')
+  await expect(map).toHaveAttribute('data-model','3d')
+  const step=page.getByRole('button',{name:/^\d+ 乘样本收押区右侧电梯$/}).first()
+  await expect(step).toBeVisible()
+  const n=await step.locator('[data-step-number]').getAttribute('data-step-number')
+  await step.click()
+  await expect(map.locator(`[data-step-anchor="${n}"]`)).toHaveCount(2)
+  await expect(map.locator('[data-route-walk]')).toHaveAttribute('visibility','hidden')
+  await page.screenshot({path:'test-results/lab-elevator-step.png',fullPage:true})
+  const research=page.getByRole('button',{name:/^\d+ 研究区 · 2 区$/})
+  await expect(research).toBeVisible()
+  const nr=await research.locator('[data-step-number]').getAttribute('data-step-number')
+  await research.click()
+  await expect(map.locator(`[data-route-line="${nr}"]`).first()).toHaveAttribute('d',/^M/)
+  await page.screenshot({path:'test-results/lab-research-step.png',fullPage:true})
 })

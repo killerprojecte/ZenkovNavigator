@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import type { Config, MapData } from './types'
+import { transferStrokes } from './route-ink'
 import { planRun, routeTargets, shortest, topology } from './planner'
 
 const data:MapData=JSON.parse(gunzipSync(readFileSync(new URL('../../public/data/darkwater.mapdata',import.meta.url))).toString())
@@ -214,7 +215,8 @@ it('separates known room-door and corridor thresholds without blocking normal wa
   const guess=data.points.filter(p=>p.id.startsWith('sample-lift-'))
   expect(guess).toHaveLength(4)
   expect(guess.every(p=>p.kind==='lift'&&p.floor===2)).toBe(true)
-  expect(data.links.some(l=>l[0].startsWith('sample-lift-')||l[1].startsWith('sample-lift-'))).toBe(false)
+  const pictured=data.links.filter(l=>l[0].startsWith('sample-lift-')||l[1].startsWith('sample-lift-'))
+  expect(pictured.map(l=>l.slice(0,2))).toEqual([['sample-lift-rear-right','sample-lift-right-upper']])
 })
 
 it('research lift reaches the verified lower four-room platform in both directions',()=>{
@@ -236,4 +238,56 @@ it('research lift reaches the verified lower four-room platform in both directio
   expect(map.graph[upper].some(l=>l.to===lower)).toBe(false)
   expect(topology(data,initial).graph[upper].some(l=>l.mode==='lift'&&l.to===lower&&l.reference)).toBe(true)
   expect(map.graph[byId.get('security-lift-candidate')!.node].every(e=>e.mode==='walk')).toBe(true)
+})
+
+it('routes to the annotated Energy elevator instead of boarding in the upper hall',()=>{
+  const node=(id:string)=>data.points.find(p=>p.id===id)!.node
+  const lift=node('energy-lab-lift')
+  expect(data.nodes[lift]).toEqual([1,11.2,42.47,-6.4])
+  const r=planRun(data,initial)
+  expect(r.legs.find(l=>data.nodes[l.from][0]===1&&data.nodes[l.to][0]===2)).toMatchObject({from:lift,to:node('lab-arrival'),mode:'lift',sec:8})
+})
+
+it('walks across the pictured lower doorway to the real elevator and drops room-centre teleports',()=>{
+  const node=(id:string)=>data.points.find(p=>p.id===id)!.node
+  const from=node('lab-arrival'),to=node('sample-lift-rear-right'),upper=node('sample-lift-right-upper')
+  const t=topology(data,initial), options={floorMin:2,floorMax:2} as const
+  const walking=shortest(data,t,from,0,new Set([to]),{...options,transit:false})!
+  expect(walking.legs.some(l=>l.mode==='walk'&&data.nodes[l.from][3]===60.8&&data.nodes[l.to][3]===64)).toBe(true)
+  expect(t.graph[to]).toContainEqual(expect.objectContaining({mode:'lift',sec:8,to:upper}))
+  expect(data.links.some(l=>/^transfer:Lv2_/.test(l[0])||/^transfer:Lv2_/.test(l[1]))).toBe(false)
+  const r=planRun(data,{...initial,exit:'monster',selected:['Lv2_Prison_Area_05','Lv2_ExperimentalArea_02']},from,1)
+  expect(r.tasks.map(t=>t.id)).toEqual(expect.arrayContaining(['Lv2_Prison_Area_05','Lv2_ExperimentalArea_02']))
+  expect(r.exit?.exit).toBe('monster')
+})
+
+it('boards the same-deck portal without taking a lift to a closer one and retains free return',()=>{
+  const node=(id:string)=>data.points.find(p=>p.id===id)!.node
+  const t=topology(data,initial), opts={floorMin:2,floorMax:2} as const
+  const hall=node('hall'), upper=node('173200096:203'), lower=node('173200099:203')
+  for(const [origin,portal] of [[node('rail01-b'),upper],[node('lab-arrival'),lower]]) {
+    const s=shortest(data,t,origin,2,new Set([hall]),opts)!
+    expect(s.legs.at(-1)).toMatchObject({mode:'finalLift',from:portal,sec:0})
+    expect(s.legs.every(l=>l.mode!=='lift')).toBe(true)
+  }
+  expect(shortest(data,t,hall,2,new Set([upper]),opts)?.seconds).toBe(0)
+  expect(shortest(data,t,hall,2,new Set([lower]),opts)?.seconds).toBe(0)
+  expect(data.links.filter(l=>l[3]===0).every(l=>l[2]==='finalLift')).toBe(true)
+})
+
+it('uses and renders the original upper rail when it is faster, in both directions',()=>{
+  const node=(id:string)=>data.points.find(p=>p.id===id)!.node
+  const a=node('rail01-a'),b=node('rail01-b')
+  for(const [from,to] of [[a,b],[b,a]]){
+    const opts={floorMin:2,floorMax:2} as const
+    const via=shortest(data,topology(data,{...initial,allowReference:false}),from,0,new Set([to]),opts)!
+    const walk=shortest(data,topology(data,{...initial,rails:false,allowReference:false}),from,0,new Set([to]),opts)!
+    expect(via.legs.map(l=>l.mode)).toEqual(['rail'])
+    expect(via.seconds).toBeLessThan(walk.seconds)
+    const route={legs:via.legs,tasks:[{kind:'link' as const,id:'leg:0',node:from,floor:2 as const,label:'空轨',afterLeg:0,mode:'rail' as const}],seconds:via.seconds,walking:0,transfers:1,unreachable:[],optimalOrder:true,power:0}
+    const rendered=transferStrokes(route,data)[0]
+    expect(rendered.rail!.length).toBeGreaterThan(100)
+    expect(Math.abs(rendered.rail![0][1]-data.nodes[from][1])).toBeLessThan(2)
+    expect(Math.abs(rendered.rail!.at(-1)![1]-data.nodes[to][1])).toBeLessThan(2)
+  }
 })

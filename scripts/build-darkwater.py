@@ -85,6 +85,17 @@ for (f,x,z), ids in lookup.items():
             if not viable(i,j) or blocked(i,j):continue
             if dx and dz and any(not any(viable(i,k) and viable(j,k) and not blocked(i,k) and not blocked(j,k) for k in lookup.get(side,[])) for side in [(f,x+dx,z),(f,x,z+dz)]):continue
             edges.append((i,j));parent[root(j)]=root(i)
+# User-annotated same-deck doorway. The ground export leaves a single
+# missing grid column across its sill; do not extrapolate any other gaps.
+for bridge in transit.get('walkBridges',[]):
+    def end(xz):
+        x,z=xz
+        return next(i for i in lookup[bridge['floor'],round(x/STEP),round(z/STEP)]
+                    if abs(nodes[i][2]-bridge['height'])<.1)
+    a,b=end(bridge['fromXZ']),end(bridge['toXZ'])
+    if not viable(a,b) or blocked(a,b):raise ValueError(bridge['id']+' intersects a wall')
+    edges.append(tuple(sorted((a,b))))
+    parent[root(b)]=root(a)
 sizes=collections.Counter(root(i) for i in range(len(nodes)))
 nav={i:[] for i in (1,2,3)}
 for i,row in enumerate(nodes):nav[row[0]].append(i)
@@ -233,8 +244,22 @@ def protected(n,rule):
     xmin,xmax,zmin,zmax=rule['bounds']; low,high=rule['height']
     return rule['floor']==f and low<=y<=high and xmin<=x<=xmax and zmin<=z<=zmax
 card_walk=[(i,j) for i,j in edges if any(protected(nodes[i],r)!=protected(nodes[j],r) for r in transit.get('walkAccess',[]))]
+rail_paths={}
+for a,b,name in transit.get('railMeshes',[]):
+    pos=read(name+'.json')['positions']
+    # FBX tube: nine vertices per ring, then two end-cap centers. Use the
+    # top of each ring, so the highlighted ink lies on the real curved rail.
+    if (len(pos)-2)%9:raise ValueError(name)
+    floor=indexed[a]['floor']
+    curve=[]
+    for k in range(0,len(pos)-2,9):
+        ring=pos[k:k+8]
+        x,y,z=[sum(v[i] for v in ring)/8 for i in range(3)]
+        curve.append([floor,round(x,3),round(max(p[1] for p in ring),3),round(z,3)])
+    if math.dist(nodes[indexed[a]['node']][1:],curve[0][1:])>math.dist(nodes[indexed[b]['node']][1:],curve[0][1:]):curve.reverse()
+    rail_paths[a+'|'+b]=curve
 print('room chamber count',len(room_cells), 'parent coverage',len(authored),'wall faces',len(walls.faces))
 result=dict(cardWalk=card_walk,version="3.4.0",cell=STEP,nodes=nodes,walk=edges,points=records,areas=areas,
-            links=links,roomCells=room_cells,terrain=terrain)
+            links=links,railPaths=rail_paths,roomCells=room_cells,terrain=terrain)
 payload=(json.dumps(result,ensure_ascii=False,separators=(',',':'))+'\n').encode()
 output.write_bytes(gzip.compress(payload,compresslevel=9,mtime=0) if output.suffix in ('.gz','.mapdata') else payload)

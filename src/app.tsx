@@ -8,7 +8,7 @@ import { Separator } from '@/components/ui/separator'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { DEFAULT_VIEW, EXIT_ICON, KEY_ICON, PORTAL_ICON, onLevel, TacticalMap } from '@/components/map'
+import { DEFAULT_VIEW, MIN_TILT, MAX_TILT, EXIT_ICON, KEY_ICON, PORTAL_ICON, onLevel, TacticalMap } from '@/components/map'
 import type { MapLevel } from '@/components/map'
 import { numberedTasks, routeOutline, ROUTE_COLORS, segmentColor } from '@/lib/route-ink'
 import { FLOOR_NAMES, FLOORS, powerBit } from '@/lib/types'
@@ -99,7 +99,7 @@ function Overlay(){
   const steps=numberedTasks(snap.route).filter(({task:t})=>data&&onLevel(data.nodes[t.node],snap.floor,level))
   useEffect(()=>{setFocusedStep(undefined)},[snap.route,level])
   const close=()=>{if(isTauri())void invoke('close_overlay');else window.close()}
-  return <main className="grid h-dvh grid-rows-[auto_auto_minmax(90px,1fr)_auto] overflow-hidden bg-background">
+  return <main className="grid h-dvh min-h-0 grid-rows-[auto_auto_minmax(0,1fr)_auto] overflow-hidden bg-background">
     <header data-tauri-drag-region className="flex items-center gap-2 border-b px-3 py-1.5 text-sm">
       <Layers className="pointer-events-none size-4"/><strong className="pointer-events-none flex-1">{FLOOR_NAMES[snap.floor]} · 路线小窗</strong>
       <Button size="icon-sm" variant="ghost" aria-label="复位小窗地图" onClick={resetPan}><RotateCcw/></Button>
@@ -113,11 +113,11 @@ function Overlay(){
       if(v.angle!==angle||v.tilt!==tilt)setLocalBearing({angle:v.angle,tilt:v.tilt})
       setPan(v)
     }} route={snap.route} origin={snap.origin} color={snap.color} roadColor={snap.roadColor}/>:<div className="grid place-items-center text-sm">{error?<Button variant="outline" onClick={retry}>重新加载地图</Button>:'加载地图…'}</div>}
-    <div className="max-h-25 overflow-y-auto border-t px-3 py-2 text-xs">
+    <div className="min-h-0 max-h-[min(28dvh,8rem)] overflow-y-auto overscroll-contain border-t px-3 py-2 text-xs">
       {steps.length?<ol aria-label="本段路线步骤" className="space-y-1">{steps.map(({task:t,step})=><li key={step}>
         <Button type="button" variant={focusedStep===step?'secondary':'ghost'} size="sm" aria-pressed={focusedStep===step}
           className="h-auto min-h-6 w-full justify-start gap-2 px-1 py-0.5 text-left text-xs whitespace-normal"
-          onClick={()=>setFocusedStep(v=>v===step?undefined:step)}><StepNumber step={step} dark={dark} color={snap.color}/><Icon task={t}/><span>{t.label}</span></Button>
+          onClick={()=>{setPan(DEFAULT_VIEW);setFocusedStep(v=>v===step?undefined:step)}}><StepNumber step={step} dark={dark} color={snap.color}/><Icon task={t}/><span>{t.label}</span></Button>
       </li>)}</ol>:<p className="text-muted-foreground">{snap.runId?'本段没有剩余步骤':'请在主窗口开始导航'}</p>}
     </div>
   </main>
@@ -279,7 +279,7 @@ function Navigator(){
           {settings&&<Card className="absolute right-2 top-2 z-20 max-h-[calc(100%-1rem)] w-[min(17rem,calc(100%-1rem))] gap-3 overflow-y-auto rounded-lg py-3"><CardHeader className="px-3"><CardTitle className="text-sm">显示设置</CardTitle></CardHeader>
             <CardContent className="grid gap-2 px-3 text-sm"><Options label="界面外观" value={pref.theme}
               options={[[ 'system','跟随系统'],['light','浅色'],['dark','深色']]} pick={theme=>setPref(p=>({...p,theme}))}/><label className="flex justify-between" >旋转角度 <output>{view.angle}°</output></label><Slider thumbLabel="旋转角度" value={[view.angle]} min={-180} max={180} step={1} onValueChange={([angle])=>setView(v=>({...v,angle}))}/>
-              <label className="flex justify-between">俯视倾角 <output>{view.tilt}°</output></label><Slider thumbLabel="俯视倾角" value={[view.tilt]} min={5} max={50} step={1} onValueChange={([tilt])=>setView(v=>({...v,tilt}))}/>
+              <label className="flex justify-between">俯视倾角 <output>{view.tilt}°</output></label><Slider thumbLabel="俯视倾角" value={[view.tilt]} min={MIN_TILT} max={MAX_TILT} step={1} onValueChange={([tilt])=>setView(v=>({...v,tilt}))}/>
               <Toggle label="显示地图标签" checked={pref.names} onChange={names=>setPref(p=>({...p,names}))}/>
               <label className="flex items-center justify-between">道路颜色 <input type="color" value={pref.roadColor??(dark?'#747474':'#454545')} onChange={e=>setPref(p=>({...p,roadColor:e.target.value}))}/></label>
               <label className="flex items-center justify-between">首段颜色 <input type="color" value={pref.color??ROUTE_COLORS[dark?'dark':'light']} onChange={e=>setPref(p=>({...p,color:e.target.value}))}/></label>
@@ -310,7 +310,7 @@ function Navigator(){
           {route?.legs.some(l=>l.reference)&&<p className="text-xs text-muted-foreground">线路含待实机核对的电梯或转场。</p>}
           {planning?<p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin"/>正在规划</p>:steps.length?
             <ol className="divide-y">{steps.map(({task:t,step})=><li key={step} className="flex min-h-11 items-center gap-2 py-1.5 text-sm">
-              <Button variant={focusedStep===step?'secondary':'ghost'} aria-pressed={focusedStep===step} className="h-auto min-w-0 flex-1 justify-start px-1 py-2 text-left whitespace-normal" onClick={()=>{setFocus(t.node);setFocusedStep(v=>v===step?undefined:step)}}>
+              <Button variant={focusedStep===step?'secondary':'ghost'} aria-pressed={focusedStep===step} className="h-auto min-w-0 flex-1 justify-start px-1 py-2 text-left whitespace-normal" onClick={()=>{setFocus(t.node);setView(v=>({...DEFAULT_VIEW,angle:v.angle,tilt:v.tilt}));setFocusedStep(v=>v===step?undefined:step)}}>
                 <StepNumber step={step} dark={dark} color={pref.color}/><Icon task={t}/><span>{t.label}</span>
               </Button>
               {run.floor===floor&&activeLevel===viewedLevel&&['room','power','link'].includes(t.kind)&&<Button size="icon-sm" variant="outline" aria-label={'完成'+t.label} onClick={()=>done(t)}><Check/></Button>}
