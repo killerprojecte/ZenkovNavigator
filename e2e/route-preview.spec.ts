@@ -1,0 +1,101 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+
+async function selectResearchRooms(page:Page){
+  for(const id of ['Lv2_ExperimentalArea_06','Lv2_ExperimentalArea_06#2','Lv2_ExperimentalArea_06#7','Lv2_ExperimentalArea_06#8','Lv2_ExperimentalArea_04','Lv2_Prison_Area_06#2','Lv2_Prison_Area_02#2']){
+    await page.locator('[data-room="'+id+'"]').press('Enter')
+  }
+  await expect(page.getByText('已选 7 个区域')).toBeVisible()
+}
+
+test('route preview plays, supports pause and scrubbing, and leaves the draft, run and overlay alone',async({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.setViewportSize({width:1440,height:980})
+  await page.goto('/')
+  const trigger=page.getByRole('button',{name:'预览路线'})
+  await expect(trigger).toBeEnabled()
+  await page.getByRole('tab',{name:'怪物撤离'}).click()
+  await page.getByRole('tab',{name:'实验层'}).click()
+  await selectResearchRooms(page)
+  const snapshot=()=>page.evaluate(()=>['zenkov.run.v2','zenkov.overlay.v2'].map(k=>localStorage.getItem(k)))
+  const initial=await snapshot()
+  await trigger.click()
+  const dialog=page.getByRole('dialog',{name:'路线预览'})
+  await expect(dialog.getByTestId('tactical-map')).toHaveAttribute('data-model','3d')
+  const slider=dialog.getByRole('slider',{name:'路线播放进度'})
+  await expect(slider).not.toHaveAttribute('aria-valuenow','0')
+  await dialog.getByRole('button',{name:'暂停',exact:true}).click()
+  const value=await slider.getAttribute('aria-valuenow')
+  await page.waitForTimeout(240)
+  await expect(slider).toHaveAttribute('aria-valuenow',value!)
+  await slider.press('End')
+  await expect(dialog.getByTestId('preview-action')).toContainText('供电中心')
+  await expect(dialog.getByRole('button',{name:'重播'})).toBeVisible()
+  const trail=dialog.locator('[data-route-line][data-route-stage="past"]')
+  const current=dialog.locator('[data-route-line][data-route-stage="current"]')
+  const draw=()=>trail.evaluateAll(lines=>lines.map(l=>[l.getAttribute('data-route-line'),l.getAttribute('d')]))
+  await expect(trail.first()).toBeAttached()
+  await expect(current.first()).toBeAttached()
+  await expect(trail.first()).not.toHaveAttribute('stroke',await current.first().getAttribute('stroke')??'')
+  const atEnd=await draw()
+  await page.screenshot({path:'test-results/route-preview-trail-desktop.png'})
+  await slider.press('Home')
+  await expect(trail).toHaveCount(0)
+  await expect(current).toHaveCount(0)
+  await slider.press('End')
+  await expect.poll(draw).toEqual(atEnd)
+  await expect(dialog.locator('[data-route-stage="future"]')).toHaveCount(0)
+  await dialog.getByRole('button',{name:'重播'}).click()
+  await expect(dialog.getByTestId('route-preview-map')).toHaveAttribute('data-floor','1')
+  await dialog.getByRole('button',{name:'暂停',exact:true}).click()
+  await dialog.getByRole('button',{name:'下一步'}).click()
+  await page.screenshot({path:'test-results/route-preview-desktop.png'})
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+  expect(await snapshot()).toEqual(initial)
+  await expect(page.getByRole('tab',{name:'怪物撤离'})).toHaveAttribute('data-state','active')
+  expect(errors).toEqual([])
+})
+
+test('touch viewport: steps show research lift and lower rooms without autoplay in reduced motion',async({browser})=>{
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,reducedMotion:'reduce'})
+  await page.goto('/')
+  await expect(page.getByRole('button',{name:'预览路线'})).toBeEnabled()
+  await page.getByRole('tab',{name:'怪物撤离'}).tap()
+  await page.getByRole('tab',{name:'实验层'}).tap()
+  await selectResearchRooms(page)
+  await page.getByRole('button',{name:'预览路线'}).tap()
+  const dialog=page.getByRole('dialog',{name:'路线预览'})
+  await expect(dialog.getByRole('button',{name:'播放',exact:true})).toBeVisible()
+  await expect(dialog.getByRole('slider')).toHaveAttribute('aria-valuenow','0')
+  await expect(dialog.getByTestId('tactical-map')).toHaveAttribute('data-model','3d')
+  const next=dialog.getByRole('button',{name:'下一步'})
+  const action=dialog.getByTestId('preview-action'), map=dialog.getByTestId('route-preview-map')
+  const names:string[]=[]
+  let descent:number|undefined,low:number|undefined
+  for(let i=0;i<24&&await next.isEnabled();i++){
+    await next.tap()
+    const label=await action.innerText()
+    names.push(label)
+    if(label.includes('乘研究区电梯下到四房区')){
+      descent=Number(await map.getAttribute('data-ceiling'))
+      await expect(map).toHaveAttribute('data-floor','2')
+    }else if(descent&&low===undefined&&label.includes('研究区 · 6 区')){
+      low=Number(await map.getAttribute('data-ceiling'))
+      await expect(map).toHaveAttribute('data-floor','2')
+    }
+  }
+  expect(names.findIndex(x=>x.includes('乘研究区电梯下到四房区'))).toBeGreaterThan(names.findIndex(x=>x.includes('研究区 · 4 区')))
+  expect(descent!-low!).toBeGreaterThan(20)
+  await expect(action).toContainText('供电中心')
+  await expect(dialog.locator('[data-route-line][data-route-stage="past"]').first()).toBeAttached()
+  await expect(dialog.locator('[data-route-line][data-route-stage="current"]').first()).toBeAttached()
+  await page.screenshot({path:'test-results/route-preview-trail-mobile.png'})
+  expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+  await dialog.getByRole('button',{name:'关闭路线预览'}).tap()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText('已选 7 个区域')).toBeVisible()
+  await page.close()
+})

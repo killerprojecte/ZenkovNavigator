@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { makeMarkAtlas, markSignature, surfaceRows } from './surface-marks'
 import type { SurfaceMark } from './surface-marks'
+import type { CursorSource } from '@/lib/route-playback'
 import type { Node, Terrain, Floor } from '@/lib/types'
 
 export type Camera={w:number,h:number,scale:number,c:number,s:number,ct:number,st:number,x:number,y:number,height:number,ceiling:number}
@@ -14,6 +15,7 @@ attribute vec3 position, color;
 uniform vec4 bearing;
 uniform vec3 origin;
 uniform vec2 scale;
+uniform highp float pointSize;
 varying vec3 tint;
 varying highp float height;
 void main() {
@@ -23,6 +25,7 @@ void main() {
   float axis = p.z*bearing.y+p.x*bearing.x;
   float y = axis*bearing.z-p.y*bearing.w;
   float depth = axis*bearing.w+p.y*bearing.z;
+  gl_PointSize = pointSize;
   gl_Position = vec4((x-origin.x)*scale.x, -(y-origin.y)*scale.y, -depth*.001, 1.);
   tint = color;
   height = p.y;
@@ -31,10 +34,17 @@ const fragment=`precision mediump float;
 varying vec3 tint;
 varying highp float height;
 uniform float alpha;
+uniform highp float pointSize;
 uniform highp float ceiling;
 uniform bool decals;
 uniform sampler2D atlas;
 void main() {
+  if(pointSize > 0.0) {
+    float r=length(gl_PointCoord-.5);
+    if(r > .5) discard;
+    gl_FragColor=vec4(r > .41 ? vec3(.07) : r > .30 ? vec3(1.) : vec3(.03,.35,.80),1.);
+    return;
+  }
   if(height > ceiling + (decals ? .20 : 0.0)) discard;
   if (decals) {
     vec4 mark=texture2D(atlas,tint.xy);
@@ -117,7 +127,7 @@ function setup(canvas:HTMLCanvasElement){
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS)){gl.deleteProgram(pr);return}
   const pos=gl.getAttribLocation(pr,'position'),rgb=gl.getAttribLocation(pr,'color')
   const loc=(s:string)=>gl.getUniformLocation(pr,s)
-  const origin=loc('origin'),bearing=loc('bearing'),scale=loc('scale'),alpha=loc('alpha'),ceiling=loc('ceiling'),decals=loc('decals')
+  const origin=loc('origin'),bearing=loc('bearing'),scale=loc('scale'),alpha=loc('alpha'),ceiling=loc('ceiling'),decals=loc('decals'), pointSize=loc('pointSize')
   const texture=gl.createTexture()!
   let drawnAtlas:HTMLCanvasElement|undefined
   const slots=Array.from({length:5},()=>({buffer:gl.createBuffer()!,data:null as Float32Array|null}))
@@ -135,11 +145,13 @@ function setup(canvas:HTMLCanvasElement){
     gl.uniform3f(origin,cam.x,cam.y,cam.height)
     gl.uniform4f(bearing,cam.c,cam.s,cam.ct,cam.st)
     gl.uniform2f(scale,cam.scale*2/cam.w,cam.scale*2/cam.h)
-    gl.uniform1f(alpha,1);gl.uniform1i(decals,0);gl.uniform1f(ceiling,cam.ceiling-cam.height)
+    gl.uniform1f(pointSize,0);gl.uniform1f(alpha,1);gl.uniform1i(decals,0);gl.uniform1f(ceiling,cam.ceiling-cam.height)
   }
   const hasStencil=Boolean(gl.getContextAttributes()?.stencil)
   const limits=gl.getParameter(gl.MAX_VIEWPORT_DIMS) as Int32Array
-  const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array,art?:HTMLCanvasElement,surface?:Float32Array)=>{
+  const cursorBuffer=gl.createBuffer()!, cursorVertex=new Float32Array(6)
+  gl.bindBuffer(gl.ARRAY_BUFFER,cursorBuffer);gl.bufferData(gl.ARRAY_BUFFER,cursorVertex,gl.DYNAMIC_DRAW)
+  const render=(cam:Camera,base:Float32Array,selected:Float32Array,route:Float32Array,art?:HTMLCanvasElement,surface?:Float32Array,cursor?:Node)=>{
     const dpr=Math.min(devicePixelRatio||1,3,Math.sqrt(8_300_000/(cam.w*cam.h)),limits[0]/cam.w,limits[1]/cam.h)
     const w=Math.max(1,Math.round(cam.w*dpr)),h=Math.max(1,Math.round(cam.h*dpr))
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h}
@@ -167,6 +179,13 @@ function setup(canvas:HTMLCanvasElement){
       gl.uniform1i(decals,0);gl.depthMask(true);gl.disable(gl.BLEND)
     }
     gl.disable(gl.STENCIL_TEST)
+    if(cursor){
+      const [,x,y,z]=cursor
+      cursorVertex[0]=x;cursorVertex[1]=y+.32;cursorVertex[2]=z
+      gl.bindBuffer(gl.ARRAY_BUFFER,cursorBuffer);gl.bufferSubData(gl.ARRAY_BUFFER,0,cursorVertex)
+      gl.vertexAttribPointer(pos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(rgb,3,gl.FLOAT,false,24,12)
+      gl.uniform1f(pointSize,Math.min(54,20*dpr));gl.drawArrays(gl.POINTS,0,1);gl.uniform1f(pointSize,0)
+    }
   }
   // A single non-MSAA pixel keeps room IDs exact at triangle edges and
   // doesn't overwrite (or force a second redraw of) the onscreen map.
@@ -195,11 +214,12 @@ function setup(canvas:HTMLCanvasElement){
   }
   return {render,read,dispose:()=>{
     for(const slot of slots)gl.deleteBuffer(slot.buffer)
-    gl.deleteTexture(texture);gl.deleteRenderbuffer(hitColor);gl.deleteRenderbuffer(hitDepth);gl.deleteFramebuffer(hit);gl.deleteProgram(pr)
+    gl.deleteBuffer(cursorBuffer);gl.deleteTexture(texture);gl.deleteRenderbuffer(hitColor);gl.deleteRenderbuffer(hitDepth);gl.deleteFramebuffer(hit);gl.deleteProgram(pr)
   }}
 }
 
-export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments,decals}:{
+export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,cell,pick,onReady,segments,decals,previewCursor}:{
+  previewCursor?:CursorSource;
   segments:Road[];decals:SurfaceMark[];meshes:Terrain[];floor:Floor;lower:boolean;camera:Camera;road:string;dark:boolean;rooms:RoomCells[];marked:Set<string>;cell:number;pick:MutableRefObject<Picker|null>;onReady:(ready:boolean)=>void
 }){
   const canvas=useRef<HTMLCanvasElement>(null), gpu=useRef<ReturnType<typeof setup>>(undefined)
@@ -237,7 +257,12 @@ export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,ce
   useLayoutEffect(()=>{
     if(!camera.w||!camera.h)return
     const c=canvas.current
-    const draw=()=>{if(!document.hidden)gpu.current?.render(camera,land,selected,ribbons,atlas?.canvas,decalsRows)}
+    const draw=()=>{
+      const n=previewCursor?.current.node
+      const cursor=n&&n[0]===floor&&n[2]<=camera.ceiling&&(floor!==3||(n[2]<1685)===lower)?n:undefined
+      if(!document.hidden)gpu.current?.render(camera,land,selected,ribbons,atlas?.canvas,decalsRows,cursor)
+    }
+    const unsubscribe=previewCursor?.subscribe(draw)
     draw()
     c?.addEventListener('webglcontextrestored',draw);document.addEventListener('visibilitychange',draw);window.addEventListener('resize',draw)
     pick.current=(x,y)=>{
@@ -245,7 +270,7 @@ export function TerrainView({meshes,floor,lower,camera,road,dark,rooms,marked,ce
       const i=gpu.current.read(x,y,camera,land,targets)
       return rooms[i-1]?.id
     }
-    return()=>{pick.current=null;c?.removeEventListener('webglcontextrestored',draw);document.removeEventListener('visibilitychange',draw);window.removeEventListener('resize',draw)}
-  },[camera,land,selected,targets,rooms,pick,ribbons,atlas,decalsRows])
+    return()=>{unsubscribe?.();pick.current=null;c?.removeEventListener('webglcontextrestored',draw);document.removeEventListener('visibilitychange',draw);window.removeEventListener('resize',draw)}
+  },[camera,land,selected,targets,rooms,pick,ribbons,atlas,decalsRows,previewCursor,floor,lower])
   return <canvas className="pointer-events-none absolute inset-0 size-full" ref={canvas} data-testid="terrain-model" data-surface-marks={decals.length} data-world-arrows={decals.filter(d=>d.style.kind==='arrow').length} aria-hidden/>
 }

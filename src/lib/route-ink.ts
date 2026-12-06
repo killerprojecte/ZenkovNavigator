@@ -10,6 +10,11 @@ export function segmentColor(step:number,dark:boolean,preferred?:string){
   const hues=preferred?[preferred,...palette.filter(p=>p.toLowerCase()!==preferred.toLowerCase())]:palette
   return hues[(Math.max(1,step)-1)%hues.length]
 }
+export const previewTrailColor=(dark:boolean)=>dark?'#a0abba':'#586575'
+
+export function previewRouteStage(step:number,cursor:number):'past'|'current'|'future' {
+  return step<cursor?'past':step===cursor?'current':'future'
+}
 export function routeOutline(color:string){
   const a=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255)
     .map(s=>s<=.04045?s/12.92:((s+.055)/1.055)**2.4)
@@ -102,13 +107,17 @@ export function directionalArrows(points:XY[],spacing:number,phase=.52){
 
 // Transfers aren't walking routes: only a rail has a continuous physical
 // trace. A lift/portal has two map anchors, never a line through empty space.
-export function transferStrokes(route:Route|undefined,map:MapData){
+export function railTraces(map:MapData){
   const rails=new Map<string,Node[]>(),points=new Map(map.points.map(p=>[p.id,p.node]))
   for(const [key,path] of Object.entries(map.railPaths??{})){
     const [a,b]=key.split('|'),from=points.get(a),to=points.get(b)
     if(from===undefined||to===undefined)continue
     rails.set(from+':'+to,path);rails.set(to+':'+from,[...path].reverse())
   }
+  return rails
+}
+export function transferStrokes(route:Route|undefined,map:MapData){
+  const rails=railTraces(map)
   return numberedTasks(route).flatMap(({task,step})=>{
     if(task.kind!=='link'||task.mode==='gate')return []
     const edge=route?.legs[task.afterLeg??Number(task.id.split(':')[1])]

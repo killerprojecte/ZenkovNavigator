@@ -13,3 +13,6 @@ The pinned UI UX Pro Max workflow generates the reference brief and shadcn / acc
 - Walking segments use the same step number and ink as the instructions. Use a contrast outline, sequenced arrows, alternate lanes only on shared walk edges, and a step-only view on both map and overlay. No new route edges or artificial detours are introduced by the presentation.
 
 - Native map icons, route arrows and step markers are ground-plane decals in the same depth pass as the walls. Do not add an X-ray SVG line over occluding geometry; only keyboard/pointer targets and optional text labels live above the scene.
+
+- Route preview is a controlled shadcn dialog accessible before starting a run. Keep the camera bearing fixed across sections, animate just one world-space cursor, and expose pause/replay, step jumps and a scrubber with touch targets. Respect reduced motion and pause when hidden. The scrubber represents the preview only, not predicted travel time. The draft plan never updates the active run or popup.
+- During preview, keep traversed segments visible in neutral thin ink within the displayed floor/cut; draw the current direction in stronger colored ink and hide future segments. The scrubber rewinds the trail without touching the run.

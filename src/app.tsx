@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DEFAULT_VIEW, MIN_TILT, MAX_TILT, EXIT_ICON, KEY_ICON, PORTAL_ICON, onLevel, TacticalMap } from '@/components/map'
 import type { MapLevel } from '@/components/map'
+import { RoutePreview } from '@/components/route-preview'
 import { numberedTasks, routeOutline, ROUTE_COLORS, segmentColor } from '@/lib/route-ink'
 import { FLOOR_NAMES, FLOORS, powerBit } from '@/lib/types'
 import type { Config, Floor, MapData, Point, Route, Task } from '@/lib/types'
@@ -341,6 +342,7 @@ function Navigator(){
             {current.rails&&<Toggle label="同时考虑下部空轨" checked={current.lowerRail} onChange={v=>update('lowerRail',v)}/>}
             <Toggle label="采用待核对的连接" checked={current.allowReference} onChange={v=>update('allowReference',v)}/>
           </details>
+          <RoutePreview data={data} config={draft} spawn={points.get(draft.spawn)} dark={dark} color={pref.color} roadColor={pref.roadColor}/>
           <Button size="lg" disabled={!data||!points.has(draft.spawn)} onClick={start} className="justify-between">开始导航<ArrowRight/></Button>
         </CardContent>
       </Card>}
