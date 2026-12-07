@@ -145,7 +145,7 @@ test('clicks physical floor cells on 3D terrain, not old region boxes',async({pa
   }
 })
 
-test('fixed marker anchors pan with the model, right-drag pans, left-drag orbits, and the map suppresses its context menu',async({page})=>{
+test('fixed marker anchors pan with the model, right-drag pans, left-drag reverses orbit, and the map suppresses its context menu',async({page})=>{
   await page.setViewportSize({width:1440,height:980})
   await page.goto('/')
   const region=page.getByRole('region',{name:'黑水基地地图'})
@@ -189,9 +189,16 @@ test('fixed marker anchors pan with the model, right-drag pans, left-drag orbits
   expect(Math.abs(paintedAfter.y-paintedBefore.y-32)).toBeLessThan(2.2)
   expect(await map.evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(false)
   expect(await page.locator('h1').evaluate(el=>el.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})))).toBe(true)
-  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+110,y+300,{steps:6});await page.mouse.up()
-  await expect(map).not.toHaveAttribute('data-angle','0')
-  await expect(map).toHaveAttribute('data-tilt','78')
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+48,y+40,{steps:6})
+  await expect(map).toHaveAttribute('data-angle','23')
+  await expect(map).toHaveAttribute('data-tilt','19')
+  await page.screenshot({path:'test-results/desktop-reversed-orbit.png',fullPage:true})
+  await page.mouse.move(x-48,y-40,{steps:6})
+  await expect(map).toHaveAttribute('data-angle','-23')
+  await expect(map).toHaveAttribute('data-tilt','39')
+  await page.mouse.move(x+110,y+300,{steps:6});await page.mouse.up()
+  await expect(map).toHaveAttribute('data-angle','53')
+  await expect(map).toHaveAttribute('data-tilt','0')
   await page.getByRole('button',{name:'复位地图',exact:true}).click()
   await expect(map).toHaveAttribute('data-angle','0')
   const card=cards.first()
@@ -440,6 +447,7 @@ test('touch pinches and pans the same map without changing bearing or selecting 
     await expect.poll(X).toBe(beforeLift)
     await cd.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[p(1,135,137)]})
     await expect(map).toHaveAttribute('data-angle','-10')
+    await expect(map).toHaveAttribute('data-tilt','29')
     await expect(map).toHaveAttribute('data-zoom','1.5')
     await cd.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
     await expect(page.getByText('已选 0 个区域')).toBeVisible()

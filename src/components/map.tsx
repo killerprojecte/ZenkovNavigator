@@ -297,7 +297,9 @@ export function TacticalMap(p:Props){
       const x=e.clientX-d.x,y=e.clientY-d.y
       if(!d.moved&&Math.hypot(x,y)<5)return
       if(!d.moved){d.moved=true;suppressClick.current=true;e.currentTarget.setPointerCapture(e.pointerId)}
-      p.onView(dragView(d.view,x,y,d.rotate))
+      // Reverse only the mouse orbit; touch and translation keep their bearings.
+      const sign=d.rotate&&e.pointerType==='mouse'?-1:1
+      p.onView(dragView(d.view,sign*x,sign*y,d.rotate))
     }}
     onPointerUp={e=>{
       if(e.pointerType==='touch'){finishTouch(e);return}
